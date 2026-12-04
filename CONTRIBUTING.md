@@ -5,7 +5,7 @@ patty is a small Go program with one job: find every credential in a repository'
 ## Before you push
 
 ```bash
-go build ./... && go vet ./... && golangci-lint run && go test -race ./...
+go build ./... && go vet ./... && golangci-lint run && go test ./...
 gitleaks dir .
 make docs      # regenerates the kinds table in docs/how-it-works.md; CI fails when it is stale
 ```

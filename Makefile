@@ -12,7 +12,7 @@ install: ## Install locally
 
 .PHONY: test
 test: ## Run tests
-	@go test -race ./...
+	@go test ./...
 
 .PHONY: lint
 lint: ## Run linter

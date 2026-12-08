@@ -68,6 +68,7 @@ A target is a local path, `owner/repo`, a github.com URL, or a bare `owner` (use
 - `--ignore fp,fp` -- leave tokens you have already dealt with out of the report, by [fingerprint](docs/report.md#fingerprints) or by kind (`--ignore kubernetes-secret-manifest`)
 - `--keep` -- keep mirrors in the cache so a re-run only fetches what changed; `--max-disk` and `--min-free` cap what the cache may use
 - `--include-forks` -- include forks when expanding an owner
+- `--exclude owner/repo` -- leave a repository out when expanding an owner, such as one too large to mirror; one that matches nothing is an error, so a typo cannot let it back in
 - `--files` -- also scan the files of a local repository as they are on disk, `.gitignore`d ones included
 
 Other commands: `patty revoke` for tokens you already have in hand, `patty cache` and `patty cache clean` for kept mirrors, `patty self-update`.

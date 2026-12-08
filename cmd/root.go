@@ -62,6 +62,7 @@ type flags struct {
 	activityPages   int
 	includeForks    bool
 	includeArchived bool
+	exclude         []string
 	files           bool
 	ignore          []string
 	grafanaURLs     []string
@@ -172,6 +173,7 @@ a target failed or was skipped and nothing was found.`,
 	f.IntVar(&opts.activityPages, "activity-pages", opts.activityPages, "Activity feed pages (100 events each) to read per repository and event type")
 	f.BoolVar(&opts.includeForks, "include-forks", false, "Include forks when expanding an owner")
 	f.BoolVar(&opts.includeArchived, "include-archived", opts.includeArchived, "Include archived repositories when expanding an owner")
+	f.StringSliceVar(&opts.exclude, "exclude", nil, "Repositories (owner/repo) to leave out when expanding an owner (comma-separated)")
 	f.BoolVar(&opts.files, "files", false, "Also scan the files of a local repository as they are on disk, untracked and ignored ones included (implied for a directory that is not a repository)")
 	f.StringSliceVar(&opts.ignore, "ignore", nil, "Credential fingerprints or kinds to leave out of the report (comma-separated)")
 	f.BoolVarP(&opts.verbose, "verbose", "v", false, "Print progress for each phase")
@@ -237,7 +239,7 @@ func run(cmd *cobra.Command, args []string, opts flags, registry *detect.Registr
 		return err
 	}
 
-	targets, err := source.Resolve(ctx, client, args, source.Options{ListOptions: github.ListOptions{IncludeForks: opts.includeForks, IncludeArchived: opts.includeArchived}, Files: opts.files})
+	targets, err := source.Resolve(ctx, client, args, source.Options{ListOptions: github.ListOptions{IncludeForks: opts.includeForks, IncludeArchived: opts.includeArchived}, Files: opts.files, Exclude: opts.exclude})
 	if err != nil {
 		return err
 	}

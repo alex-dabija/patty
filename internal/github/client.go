@@ -33,11 +33,17 @@ func Token() string {
 	return strings.TrimSpace(string(out))
 }
 
-// Client wraps the go-github client with the calls patty needs.
+// Client wraps the go-github client with the calls patty needs. Every call
+// waits out a rate limit GitHub answers with, as call describes, and the
+// workers of a run share that wait.
 type Client struct {
 	gh            *github.Client
 	login         string
 	authenticated bool
+	limits        gate
+	// Notify receives one line for the operator whenever the client starts
+	// waiting for a rate limit to lift; nil drops it.
+	Notify func(msg string)
 }
 
 // NewClient returns a client; token may be empty for anonymous access.
@@ -55,14 +61,17 @@ func NewClient(token string) (*Client, error) {
 
 // Authenticated reports whether the client carries a token. Anonymous
 // access is limited to sixty requests an hour, so optional lookups are
-// skipped without one.
+// skipped without one, and an exhausted limit is reported rather than
+// waited for.
 func (c *Client) Authenticated() bool { return c.authenticated }
 
 // Contributors lists the logins of the repository's contributors, most
 // commits first, at most limit of them. Anonymous contributors, which the
 // API lists without a login, are left out.
 func (c *Client) Contributors(ctx context.Context, owner, name string, limit int) ([]string, error) {
-	contributors, _, err := c.gh.Repositories.ListContributors(ctx, owner, name, &github.ListContributorsOptions{ListOptions: github.ListOptions{PerPage: limit}})
+	contributors, _, err := call(ctx, c, func() ([]*github.Contributor, *github.Response, error) {
+		return c.gh.Repositories.ListContributors(ctx, owner, name, &github.ListContributorsOptions{ListOptions: github.ListOptions{PerPage: limit}})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +113,9 @@ func (r Repo) CloneURL() string { return "https://github.com/" + r.FullName() + 
 
 // Repo fetches one repository.
 func (c *Client) Repo(ctx context.Context, owner, name string) (Repo, error) {
-	r, _, err := c.gh.Repositories.Get(ctx, owner, name)
+	r, _, err := call(ctx, c, func() (*github.Repository, *github.Response, error) {
+		return c.gh.Repositories.Get(ctx, owner, name)
+	})
 	if err != nil {
 		return Repo{}, fmt.Errorf("looking up %s/%s: %w", owner, name, err)
 	}
@@ -120,28 +131,21 @@ type ListOptions struct {
 // ListRepos lists the repositories of a user or organization. For the
 // authenticated user this includes private repositories.
 func (c *Client) ListRepos(ctx context.Context, owner string, opts ListOptions) ([]Repo, error) {
-	u, _, err := c.gh.Users.Get(ctx, owner)
+	u, _, err := call(ctx, c, func() (*github.User, *github.Response, error) {
+		return c.gh.Users.Get(ctx, owner)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("looking up %s: %w", owner, err)
 	}
+	list := c.lister(ctx, u, owner)
 	var (
 		repos []Repo
 		page  = 1
 	)
 	for {
-		var (
-			batch []*github.Repository
-			resp  *github.Response
-		)
-		lo := github.ListOptions{PerPage: 100, Page: page}
-		switch {
-		case u.GetType() == "Organization":
-			batch, resp, err = c.gh.Repositories.ListByOrg(ctx, owner, &github.RepositoryListByOrgOptions{Type: "all", ListOptions: lo})
-		case c.isSelf(ctx, owner):
-			batch, resp, err = c.gh.Repositories.ListByAuthenticatedUser(ctx, &github.RepositoryListByAuthenticatedUserOptions{Affiliation: "owner", ListOptions: lo})
-		default:
-			batch, resp, err = c.gh.Repositories.ListByUser(ctx, owner, &github.RepositoryListByUserOptions{Type: "owner", ListOptions: lo})
-		}
+		batch, resp, err := call(ctx, c, func() ([]*github.Repository, *github.Response, error) {
+			return list(github.ListOptions{PerPage: 100, Page: page})
+		})
 		if err != nil {
 			return nil, fmt.Errorf("listing repositories of %s: %w", owner, err)
 		}
@@ -159,9 +163,34 @@ func (c *Client) ListRepos(ctx context.Context, owner string, opts ListOptions) 
 	}
 }
 
+// repoLister reads one page of an owner's repositories.
+type repoLister func(github.ListOptions) ([]*github.Repository, *github.Response, error)
+
+// lister picks the endpoint that lists the repositories of owner: an
+// organization's, the authenticated user's own (private ones included) or
+// another user's.
+func (c *Client) lister(ctx context.Context, u *github.User, owner string) repoLister {
+	switch {
+	case u.GetType() == "Organization":
+		return func(lo github.ListOptions) ([]*github.Repository, *github.Response, error) {
+			return c.gh.Repositories.ListByOrg(ctx, owner, &github.RepositoryListByOrgOptions{Type: "all", ListOptions: lo})
+		}
+	case c.isSelf(ctx, owner):
+		return func(lo github.ListOptions) ([]*github.Repository, *github.Response, error) {
+			return c.gh.Repositories.ListByAuthenticatedUser(ctx, &github.RepositoryListByAuthenticatedUserOptions{Affiliation: "owner", ListOptions: lo})
+		}
+	default:
+		return func(lo github.ListOptions) ([]*github.Repository, *github.Response, error) {
+			return c.gh.Repositories.ListByUser(ctx, owner, &github.RepositoryListByUserOptions{Type: "owner", ListOptions: lo})
+		}
+	}
+}
+
 func (c *Client) isSelf(ctx context.Context, owner string) bool {
 	if c.login == "" {
-		me, _, err := c.gh.Users.Get(ctx, "")
+		me, _, err := call(ctx, c, func() (*github.User, *github.Response, error) {
+			return c.gh.Users.Get(ctx, "")
+		})
 		if err != nil {
 			c.login = "-"
 		} else {
@@ -228,37 +257,59 @@ func (c *Client) Rewrites(ctx context.Context, owner, name string, maxPages int)
 	for _, typ := range []string{"force_push", "branch_deletion"} {
 		after := ""
 		for page := 0; page < maxPages; page++ {
-			q := url.Values{"activity_type": {typ}, "per_page": {"100"}}
-			if after != "" {
-				q.Set("after", after)
-			}
-			req, err := c.gh.NewRequest(ctx, "GET", fmt.Sprintf("repos/%s/%s/activity?%s", owner, name, q.Encode()), nil)
-			if err != nil {
-				return nil, err
-			}
-			var batch []activity
-			resp, err := c.gh.Do(req, &batch)
+			batch, next, err := c.activity(ctx, owner, name, typ, after)
 			if err != nil {
 				return out, fmt.Errorf("reading activity of %s/%s: %w", owner, name, err)
 			}
 			for _, a := range batch {
-				if a.Before == "" || strings.Trim(a.Before, "0") == "" {
-					continue
+				if rw, ok := a.rewrite(); ok {
+					out = append(out, rw)
 				}
-				rw := Rewrite{Before: a.Before, After: a.After, Ref: a.Ref, Type: a.ActivityType, Timestamp: a.Timestamp}
-				if strings.Trim(rw.After, "0") == "" {
-					rw.After = ""
-				}
-				if a.Actor != nil {
-					rw.Actor = a.Actor.Login
-				}
-				out = append(out, rw)
 			}
-			if resp.After == "" || len(batch) == 0 {
+			if next == "" || len(batch) == 0 {
 				break
 			}
-			after = resp.After
+			after = next
 		}
 	}
 	return out, nil
+}
+
+// activity reads one page of the activity feed for one event type, starting
+// at the cursor after, and returns the cursor of the next page.
+func (c *Client) activity(ctx context.Context, owner, name, typ, after string) ([]activity, string, error) {
+	q := url.Values{"activity_type": {typ}, "per_page": {"100"}}
+	if after != "" {
+		q.Set("after", after)
+	}
+	path := fmt.Sprintf("repos/%s/%s/activity?%s", owner, name, q.Encode())
+	batch, resp, err := call(ctx, c, func() ([]activity, *github.Response, error) {
+		req, err := c.gh.NewRequest(ctx, "GET", path, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		var batch []activity
+		resp, err := c.gh.Do(req, &batch)
+		return batch, resp, err
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return batch, resp.After, nil
+}
+
+// rewrite is the Rewrite an entry of the feed describes. An entry without a
+// before commit, the push that created a branch, made nothing unreachable.
+func (a activity) rewrite() (Rewrite, bool) {
+	if a.Before == "" || strings.Trim(a.Before, "0") == "" {
+		return Rewrite{}, false
+	}
+	rw := Rewrite{Before: a.Before, After: a.After, Ref: a.Ref, Type: a.ActivityType, Timestamp: a.Timestamp}
+	if strings.Trim(rw.After, "0") == "" {
+		rw.After = ""
+	}
+	if a.Actor != nil {
+		rw.Actor = a.Actor.Login
+	}
+	return rw, true
 }

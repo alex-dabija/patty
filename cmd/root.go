@@ -115,15 +115,20 @@ repository too, so untracked and ignored files are covered.
 GitHub repositories are mirrored into a size-capped cache (all branches,
 tags and pull request refs), extended with commits the repository activity
 feed reports as force-pushed away or deleted, and every object in the
-database is scanned -- reachable or not. Every credential kind patty knows
-belongs to a provider that finds it offline, verifying a built-in checksum
-where the format has one, and says what the shape alone reveals: the
-account an AWS key belongs to, the sops files an age identity decrypts, the
-certificates, authorized_keys files, image policies and GitHub accounts
-that trust a private key. The values of every Kubernetes Secret manifest
-are decoded and searched for all of them, and a Secret committed with
-plaintext values is reported on its own (kind kubernetes-secret-manifest;
---ignore takes kinds as well as fingerprints).
+database is scanned -- reachable or not. When the GitHub API rate limit
+runs out, patty says until when it waits and carries on once the limit
+resets: a long run takes longer instead of leaving commits out. Without a
+token, whose limit is 60 requests an hour, it does not wait, and the report
+notes what was left out.
+
+Every credential kind patty knows belongs to a provider that finds it
+offline, verifying a built-in checksum where the format has one, and says
+what the shape alone reveals: the account an AWS key belongs to, the sops
+files an age identity decrypts, the certificates, authorized_keys files,
+image policies and GitHub accounts that trust a private key. The values of
+every Kubernetes Secret manifest are decoded and searched for all of them,
+and a Secret committed with plaintext values is reported on its own (kind
+kubernetes-secret-manifest; --ignore takes kinds as well as fingerprints).
 
 --verify asks each provider whether a credential is still live, and
 --revoke asks it to revoke the live ones. A provider whose API cannot
@@ -327,6 +332,7 @@ func githubAccess(args []string, stderr io.Writer) (*github.Client, *gitrepo.Aut
 	if err != nil {
 		return nil, nil, err
 	}
+	client.Notify = func(msg string) { _, _ = fmt.Fprintln(stderr, msg) }
 	return client, auth, nil
 }
 

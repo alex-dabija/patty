@@ -29,7 +29,7 @@ patty drives `git` on the command line, so git 2.30 or newer has to be on the `P
 
 ## Setup
 
-For GitHub targets patty uses a token from `GITHUB_TOKEN`, `GH_TOKEN`, or the [gh CLI](https://cli.github.com/) (`gh auth token`), in that order. Without one it works anonymously: public repositories only, 60 API requests per hour.
+For GitHub targets patty uses a token from `GITHUB_TOKEN`, `GH_TOKEN`, or the [gh CLI](https://cli.github.com/) (`gh auth token`), in that order. Without one it works anonymously: public repositories only, 60 API requests per hour. When the hourly limit runs out, patty with a token waits for it to reset and says until when; without one it carries on, and the report notes the repositories whose force-pushed and deleted commits it could not look up.
 
 **Classic token:** `repo` scope for private repositories, nothing for public ones.
 

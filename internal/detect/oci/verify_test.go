@@ -2,8 +2,11 @@ package oci
 
 import (
 	"context"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/teemow/patty/internal/detect"
 )
@@ -138,5 +141,73 @@ func TestVerifyLoginRegistryThatDeniesWith403(t *testing.T) {
 	}
 	if v := p.Verify(ctx, detect.Token{Kind: KindRegistryLogin, Value: "${{ env.REGISTRY }}/${{ github.actor }}", Secret: "pw"}); v.Status != detect.StatusUnverifiable || !strings.Contains(v.Detail, "deploy time") {
 		t.Errorf("templated registry: %+v", v)
+	}
+}
+
+func ecrLogin(host, password string) detect.Token {
+	return detect.Token{Kind: KindECRLogin, Value: host + "/AWS", Secret: password}
+}
+
+func TestVerifyECR(t *testing.T) {
+	expired := time.Now().AddDate(0, -10, 0)
+	fresh := time.Now().Add(6 * time.Hour)
+	live, forged, iamDenied, skewed := ecrPassword(fresh, "live"), ecrPassword(fresh, "forged"), ecrPassword(fresh, "iam"), ecrPassword(fresh, "skew")
+	for _, public := range []bool{false, true} {
+		reg := newFakeECR(t, public, live, iamDenied, skewed)
+		reg.denied[iamDenied] = "not authorized to perform: ecr:BatchCheckLayerAvailability"
+		reg.denied[skewed] = "Your authorization token has expired. Reauthenticate and try again."
+		p := provider(nil, nil)
+		ctx := context.Background()
+		judged := []string{"/v2/", "/v2/"}
+		if public {
+			judged = []string{"/v2/", "/token/?service=public.ecr.aws", "/v2/"}
+		}
+
+		v := p.Verify(ctx, ecrLogin(reg.host(), ecrPassword(expired, "old")))
+		if wantDetail := "expired on " + expired.UTC().Format("2006-01-02") + "; ECR refuses an expired token before reading it"; v.Status != detect.StatusRevoked || v.Detail != wantDetail {
+			t.Errorf("public=%v: a password past its expiry: %+v, want revoked with %q", public, v, wantDetail)
+		}
+		if got := reg.requests(); len(got) != 0 {
+			t.Errorf("public=%v: an expired password is not sent anywhere, got %v", public, got)
+		}
+
+		v = p.Verify(ctx, ecrLogin(reg.host(), live))
+		if v.Status != detect.StatusActive || v.Detail != reg.host()+", user AWS" || v.Expires != fresh.UTC().Format("2006-01-02 15:04")+" UTC" {
+			t.Errorf("public=%v: live password: %+v", public, v)
+		}
+		if got := reg.requests(); !slices.Equal(got, judged) {
+			t.Errorf("public=%v: ECR judges the password at /v2/, want requests %v, got %v", public, judged, got)
+		}
+
+		for name, password := range map[string]string{"forged": forged, "garbage": "not-" + "an-ecr-password"} {
+			if v := p.Verify(ctx, ecrLogin(reg.host(), password)); v.Status != detect.StatusRevoked || !strings.Contains(v.Detail, "Token is invalid") {
+				t.Errorf("public=%v: %s password: %+v, want revoked by ECR's 400", public, name, v)
+			}
+		}
+		if v := p.Verify(ctx, ecrLogin(reg.host(), skewed)); v.Status != detect.StatusRevoked || !strings.Contains(v.Detail, "token has expired") {
+			t.Errorf("public=%v: ECR's own word that the password expired: %+v", public, v)
+		}
+		if v := p.Verify(ctx, ecrLogin(reg.host(), iamDenied)); v.Status != detect.StatusUnknown || !strings.Contains(v.Detail, "HTTP 403") || !strings.Contains(v.Detail, "not authorized") {
+			t.Errorf("public=%v: a 403 from ECR is no verdict by itself: %+v", public, v)
+		}
+	}
+}
+
+func TestVerifyForbiddenNeedsAnAnonymousAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		anonymous int
+		want      detect.VerifyStatus
+	}{
+		{http.StatusOK, detect.StatusActive},           // anonymous tokens, as Google's registries hand out
+		{http.StatusUnauthorized, detect.StatusActive}, // the usual answer, as ACR gives
+		{http.StatusForbidden, detect.StatusRevoked},   // ghcr.io
+		{http.StatusInternalServerError, detect.StatusUnknown},
+		{http.StatusTooManyRequests, detect.StatusUnknown},
+	} {
+		reg := newFakeRegistry(t, false, map[string]string{"forbidden": "battery"})
+		reg.anonymous = tc.anonymous
+		if v := provider(nil, nil).Verify(context.Background(), login(reg.host(), "forbidden", "battery")); v.Status != tc.want {
+			t.Errorf("login 403, no credentials %d: %+v, want %s", tc.anonymous, v, tc.want)
+		}
 	}
 }

@@ -14,8 +14,9 @@
 //
 // Verification is one anonymous probe of the registry's /v2/ endpoint
 // followed by one token request with the login; no image or manifest is
-// pulled. Only Docker Hub personal access tokens can revoke themselves;
-// every other kind gets the owner's rotation procedure.
+// pulled. An ECR password says when it expires, so one past its expiry is
+// not sent anywhere. Only Docker Hub personal access tokens can revoke
+// themselves; every other kind gets the owner's rotation procedure.
 package oci
 
 import (

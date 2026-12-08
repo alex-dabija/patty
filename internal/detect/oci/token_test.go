@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/teemow/patty/internal/detect"
 	"github.com/teemow/patty/internal/detect/github"
@@ -23,6 +24,21 @@ var (
 var find = New(github.New()).Find
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+// ecrPassword builds an ECR password the way GetAuthorizationToken does: the
+// base64 of a JSON document whose payload and data key only ECR can read and
+// whose expiration anyone can. salt keeps two passwords with the same expiry
+// apart.
+func ecrPassword(expires time.Time, salt string) string {
+	doc, err := json.Marshal(map[string]any{
+		"payload": b64(strings.Repeat("ciphertext"+salt, 8)), "datakey": b64("wrapped" + salt),
+		"version": "2", "type": "DATA_KEY", "expiration": expires.Unix(),
+	})
+	if err != nil {
+		panic(err)
+	}
+	return b64(string(doc))
+}
 
 // config renders a Docker config with the given auths map and extra
 // top-level fields.
@@ -92,6 +108,41 @@ func TestFindDockerConfig(t *testing.T) {
 	}
 	if quay.Offset != strings.Index(content, `"quay.io"`) {
 		t.Errorf("quay offset %d, want the entry's key at %d", quay.Offset, strings.Index(content, `"quay.io"`))
+	}
+}
+
+func TestFindECRExpiry(t *testing.T) {
+	expired := time.Now().AddDate(0, -10, 0)
+	fresh := time.Now().Add(6 * time.Hour)
+	content := config(t, map[string]map[string]string{
+		"123456789012.dkr.ecr.eu-west-1.amazonaws.com": {"auth": b64("AWS:" + ecrPassword(expired, "a"))},
+		"210987654321.dkr.ecr.us-east-1.amazonaws.com": {"username": "AWS", "password": ecrPassword(fresh, "b")},
+		"public.ecr.aws": {"auth": b64("AWS:" + "not-" + "an-ecr-password")},
+	}, nil)
+	got := find([]byte(content))
+	old := want(t, got, KindECRLogin, "123456789012.dkr.ecr.eu-west-1.amazonaws.com/AWS", ecrPassword(expired, "a"))
+	if wantAttr := "123456789012.dkr.ecr.eu-west-1.amazonaws.com, user AWS, expired on " + expired.UTC().Format("2006-01-02"); old.Attribution != wantAttr {
+		t.Errorf("expired ECR password: attribution %q, want %q", old.Attribution, wantAttr)
+	}
+	live := want(t, got, KindECRLogin, "210987654321.dkr.ecr.us-east-1.amazonaws.com/AWS", ecrPassword(fresh, "b"))
+	if !strings.HasSuffix(live.Attribution, ", temporary: expires "+fresh.UTC().Format("2006-01-02 15:04")+" UTC") {
+		t.Errorf("fresh ECR password: attribution %q should name its expiry", live.Attribution)
+	}
+	other := want(t, got, KindECRLogin, "public.ecr.aws/AWS", "not-an-ecr-password")
+	if !strings.HasSuffix(other.Attribution, ", temporary: expires within 12 hours of being minted") {
+		t.Errorf("a password ECR did not mint says nothing about its expiry: %q", other.Attribution)
+	}
+}
+
+func TestECRExpiry(t *testing.T) {
+	at := time.Unix(1771372800, 0)
+	if got, ok := ecrExpiry(ecrPassword(at, "")); !ok || !got.Equal(at) {
+		t.Errorf("ecrExpiry = %v, %v; want %v", got, ok, at)
+	}
+	for _, password := range []string{"", "hunter2", b64(`{"payload":"x"}`), b64(`{"expiration":1771372800}`), b64(`{"payload":"x","expiration":"soon"}`), b64("[]")} {
+		if got, ok := ecrExpiry(password); ok {
+			t.Errorf("ecrExpiry(%q) = %v, want no expiry", password, got)
+		}
 	}
 }
 

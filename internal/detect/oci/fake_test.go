@@ -23,6 +23,9 @@ type fakeRegistry struct {
 	// denyAll makes the registry answer 403 to a login it does not know
 	// and to no credentials alike, as ghcr.io does; set before any request.
 	denyAll bool
+	// anonymous, when set, is the status a token request without any
+	// credentials gets; set before any request.
+	anonymous int
 	// logins maps username to password.
 	logins map[string]string
 	mu     sync.Mutex
@@ -77,6 +80,8 @@ func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 
 func (f *fakeRegistry) answer(w http.ResponseWriter, user, pass string, token bool) {
 	switch {
+	case user == "" && pass == "" && f.anonymous != 0:
+		w.WriteHeader(f.anonymous)
 	case f.logins[user] == "" || f.logins[user] != pass:
 		w.WriteHeader(f.rejection())
 	case user == "forbidden":
@@ -97,6 +102,100 @@ func (f *fakeRegistry) rejection() int {
 }
 
 func (f *fakeRegistry) requests() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.paths...)
+}
+
+// fakeECR answers the way Amazon ECR does. A private registry challenges an
+// anonymous /v2/ with Basic and judges the login there; public.ecr.aws
+// challenges with a Bearer realm whose token endpoint wraps any login in a
+// token without looking at it, and judges that token at /v2/. Either way
+// the judgement is: 403 "expired" for a password past the expiration it
+// carries, 200 for one it issued, 400 "invalid" for anything else.
+type fakeECR struct {
+	*httptest.Server
+	public bool
+	// issued holds the passwords this registry minted and still honours.
+	issued map[string]bool
+	// denied maps a password to the message of a 403 it gets instead.
+	denied map[string]string
+	mu     sync.Mutex
+	paths  []string
+}
+
+func newFakeECR(t *testing.T, public bool, issued ...string) *fakeECR {
+	t.Helper()
+	f := &fakeECR{public: public, issued: map[string]bool{}, denied: map[string]string{}}
+	for _, pw := range issued {
+		f.issued[pw] = true
+	}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeECR) host() string { return strings.TrimPrefix(f.URL, "http://") }
+
+func (f *fakeECR) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.paths = append(f.paths, r.URL.RequestURI())
+	f.mu.Unlock()
+	auth := r.Header.Get("Authorization")
+	switch {
+	case r.URL.Path == "/token/" && f.public:
+		user, pass, _ := r.BasicAuth()
+		_ = json.NewEncoder(w).Encode(map[string]string{"token": base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))})
+	case r.URL.Path != "/v2/":
+		http.NotFound(w, r)
+	case auth == "" && f.public:
+		w.Header().Set("WWW-Authenticate", `Bearer realm="`+f.URL+`/token/",service="public.ecr.aws",scope="aws"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	case auth == "":
+		w.Header().Set("WWW-Authenticate", `Basic realm="`+f.URL+`/",service="ecr.amazonaws.com"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	default:
+		f.judge(w, f.password(auth))
+	}
+}
+
+// password takes the password out of what /v2/ was handed: HTTP Basic on a
+// private registry, the token that wraps the login on a public one.
+func (f *fakeECR) password(auth string) string {
+	scheme, value, _ := strings.Cut(auth, " ")
+	if f.public != (scheme == "Bearer") {
+		return ""
+	}
+	raw, err := base64.StdEncoding.DecodeString(value)
+	if err != nil {
+		return ""
+	}
+	_, pass, _ := strings.Cut(string(raw), ":")
+	return pass
+}
+
+func (f *fakeECR) judge(w http.ResponseWriter, password string) {
+	deny := func(status int, message string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"errors": []map[string]string{{"code": "DENIED", "message": message}}})
+	}
+	var doc struct {
+		Expiration int64 `json:"expiration"`
+	}
+	raw, _ := base64.StdEncoding.DecodeString(password)
+	switch {
+	case json.Unmarshal(raw, &doc) == nil && doc.Expiration > 0 && doc.Expiration < time.Now().Unix():
+		deny(http.StatusForbidden, "Your authorization token has expired. Reauthenticate and try again.")
+	case f.denied[password] != "":
+		deny(http.StatusForbidden, f.denied[password])
+	case f.issued[password]:
+		w.WriteHeader(http.StatusOK)
+	default:
+		deny(http.StatusBadRequest, "Your Authorization Token is invalid.")
+	}
+}
+
+func (f *fakeECR) requests() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.paths...)

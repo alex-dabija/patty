@@ -23,10 +23,11 @@ const hubLoginPath = "/v2/users/login"
 // registry's /v2/ endpoint to learn where it hands out tokens, then one
 // token request with the login and no scope. Docker Hub logins and tokens
 // go to hub.docker.com's login endpoint instead, Quay OAuth tokens to the
-// Quay API. A 401 is revoked; a 403 is a live credential that may not do
-// what was asked, unless the registry answers a request without any
-// credentials with 403 as well, as ghcr.io does: then the login was not
-// accepted either.
+// Quay API, and ECR logins are judged by ECR's own answers (see ecrLogin).
+// A 401 is revoked; a 403 is a live credential that may not do what was
+// asked, unless the registry answers a request without any credentials
+// with 403 as well, as ghcr.io does: then the login was not accepted
+// either.
 func (p *Provider) Verify(ctx context.Context, tok detect.Token) detect.Verification {
 	switch tok.Kind {
 	case KindHubPAT, KindHubOAT:
@@ -46,8 +47,11 @@ func (p *Provider) Verify(ctx context.Context, tok detect.Token) detect.Verifica
 	if detect.Templated(host) {
 		return detect.Verification{Status: detect.StatusUnverifiable, Detail: "the registry is filled in at deploy time (" + host + "), nobody to ask"}
 	}
-	if isHub(host) {
+	switch {
+	case isHub(host):
 		return p.hubLogin(ctx, user, tok.Secret)
+	case tok.Kind == KindECRLogin:
+		return p.ecrLogin(ctx, host, user, tok.Secret)
 	}
 	return p.login(ctx, host, user, tok.Secret)
 }
@@ -61,46 +65,17 @@ func (p *Provider) Verify(ctx context.Context, tok detect.Token) detect.Verifica
 // or touched.
 func (p *Provider) login(ctx context.Context, host, user, password string) detect.Verification {
 	where := host + ", user " + user
-	probe, err := p.get(ctx, p.Scheme+"://"+host+"/v2/", "")
+	target, v, ok := p.challenge(ctx, host)
+	if !ok {
+		return v
+	}
+	status, token, err := p.token(ctx, target, basicAuth(user, password))
 	if err != nil {
 		return unknown(err.Error())
 	}
-	_ = probe.Body.Close()
-	var target string
-	switch probe.StatusCode {
+	switch status {
 	case http.StatusOK:
-		return unknown(host + " answers /v2/ without credentials, so the login cannot be checked against it")
-	case http.StatusUnauthorized:
-		scheme, params := parseChallenge(probe.Header.Get("WWW-Authenticate"))
-		switch {
-		case strings.EqualFold(scheme, "bearer") && params["realm"] != "":
-			target = params["realm"]
-			if service := params["service"]; service != "" {
-				target += "?service=" + url.QueryEscape(service)
-			}
-		case strings.EqualFold(scheme, "basic"):
-			target = p.Scheme + "://" + host + "/v2/"
-		default:
-			return unknown(fmt.Sprintf("%s challenges with %q, which patty does not speak", host, probe.Header.Get("WWW-Authenticate")))
-		}
-	default:
-		return unknown(fmt.Sprintf("HTTP %d from %s/v2/", probe.StatusCode, host))
-	}
-	resp, err := p.get(ctx, target, "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+password)))
-	if err != nil {
-		return unknown(err.Error())
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch resp.StatusCode {
-	case http.StatusOK:
-		if strings.Contains(target, "/v2/") {
-			return detect.Verification{Status: detect.StatusActive, Detail: where}
-		}
-		var t struct {
-			Token       string `json:"token"`
-			AccessToken string `json:"access_token"`
-		}
-		if json.Unmarshal(detect.ReadBody(resp.Body, 1<<20), &t) != nil || (t.Token == "" && t.AccessToken == "") {
+		if target != p.v2(host) && token == "" {
 			return unknown("the token endpoint accepted the login but returned no token")
 		}
 		return detect.Verification{Status: detect.StatusActive, Detail: where}
@@ -108,26 +83,91 @@ func (p *Provider) login(ctx context.Context, host, user, password string) detec
 		return detect.Verification{Status: detect.StatusRevoked}
 	case http.StatusForbidden:
 		return p.forbidden(ctx, target, host, where)
-	default:
-		return unknown(fmt.Sprintf("HTTP %d from the token endpoint of %s", resp.StatusCode, host))
 	}
+	return unknown(fmt.Sprintf("HTTP %d from the token endpoint of %s", status, host))
+}
+
+// challenge makes the anonymous probe of a registry's /v2/ and returns
+// where the login goes: the realm of a Bearer challenge, with its service,
+// or /v2/ itself when the registry challenges with Basic. Any other answer
+// means the login cannot be checked against this registry, and the
+// verification says why.
+func (p *Provider) challenge(ctx context.Context, host string) (string, detect.Verification, bool) {
+	probe, err := p.get(ctx, p.v2(host), "")
+	if err != nil {
+		return "", unknown(err.Error()), false
+	}
+	_ = probe.Body.Close()
+	switch probe.StatusCode {
+	case http.StatusUnauthorized:
+	case http.StatusOK:
+		return "", unknown(host + " answers /v2/ without credentials, so the login cannot be checked against it"), false
+	default:
+		return "", unknown(fmt.Sprintf("HTTP %d from %s/v2/", probe.StatusCode, host)), false
+	}
+	header := probe.Header.Get("WWW-Authenticate")
+	scheme, params := parseChallenge(header)
+	switch {
+	case strings.EqualFold(scheme, "bearer") && params["realm"] != "":
+		target := params["realm"]
+		if service := params["service"]; service != "" {
+			sep := "?"
+			if strings.Contains(target, "?") {
+				sep = "&"
+			}
+			target += sep + "service=" + url.QueryEscape(service)
+		}
+		return target, detect.Verification{}, true
+	case strings.EqualFold(scheme, "basic"):
+		return p.v2(host), detect.Verification{}, true
+	}
+	return "", unknown(fmt.Sprintf("%s challenges with %q, which patty does not speak", host, header)), false
+}
+
+// token sends one request to a token endpoint, or to /v2/ of a Basic
+// registry, and returns the status and the token the answer carries, if
+// any.
+func (p *Provider) token(ctx context.Context, target, authorization string) (int, string, error) {
+	resp, err := p.get(ctx, target, authorization)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode, "", nil
+	}
+	var t struct {
+		Token       string `json:"token"`
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.Unmarshal(detect.ReadBody(resp.Body, 1<<20), &t)
+	if t.Token == "" {
+		t.Token = t.AccessToken
+	}
+	return resp.StatusCode, t.Token, nil
 }
 
 // forbidden settles a 403 from the token endpoint with one more request,
 // without credentials. A registry that knows the login but will not hand
-// it a token answers the login 403 and no credentials 401: the login is
-// live. ghcr.io answers 403 to a wrong password and to no password alike,
-// so a login that gets the same answer as no credentials was rejected.
+// it a token answers the login 403 and no credentials 401, or 200 when it
+// hands out anonymous tokens, as Google's registries do; all of them answer
+// a login they do not know 401: the login is live. ghcr.io answers 403 to a
+// wrong password and to no password alike, so a login that gets the same
+// answer as no credentials was rejected. Any other answer without
+// credentials settles nothing.
 func (p *Provider) forbidden(ctx context.Context, target, host, where string) detect.Verification {
 	anon, err := p.get(ctx, target, "")
 	if err != nil {
 		return unknown(err.Error())
 	}
 	_ = anon.Body.Close()
-	if anon.StatusCode == http.StatusForbidden {
+	switch anon.StatusCode {
+	case http.StatusForbidden:
 		return detect.Verification{Status: detect.StatusRevoked, Detail: host + " rejects it (HTTP 403, the same answer a request without credentials gets)"}
+	case http.StatusUnauthorized, http.StatusOK:
+		return detect.Verification{Status: detect.StatusActive, Detail: where + ", accepted but forbidden to request a token (HTTP 403)"}
 	}
-	return detect.Verification{Status: detect.StatusActive, Detail: where + ", accepted but forbidden to request a token (HTTP 403)"}
+	return unknown(fmt.Sprintf("HTTP 403 for the login and HTTP %d without credentials from the token endpoint of %s", anon.StatusCode, host))
 }
 
 // hubLogin checks a Docker Hub username with a password or token against
@@ -206,6 +246,15 @@ func (p *Provider) get(ctx context.Context, target, authorization string) (*http
 	}
 	req.Header.Set("Accept", "application/json")
 	return detect.Do(p.Client, req)
+}
+
+// v2 is the registry's API root: where the anonymous probe goes, and where
+// a registry that challenges with Basic takes the login.
+func (p *Provider) v2(host string) string { return p.Scheme + "://" + host + "/v2/" }
+
+// basicAuth is the Authorization header that presents a login.
+func basicAuth(user, password string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
 }
 
 func unknown(detail string) detect.Verification {

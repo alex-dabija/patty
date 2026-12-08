@@ -3,6 +3,7 @@ package oci
 import (
 	"bytes"
 	"strings"
+	"time"
 
 	"github.com/teemow/patty/internal/detect"
 )
@@ -21,7 +22,8 @@ const (
 	KindGHCRLogin detect.Kind = "ghcr-login"
 	// KindGCRLogin is a Google Container or Artifact Registry login.
 	KindGCRLogin detect.Kind = "gcr-login"
-	// KindECRLogin is an Amazon ECR login; its password is a 12-hour token.
+	// KindECRLogin is an Amazon ECR login; its password is a 12-hour token
+	// that carries its expiry in the clear.
 	KindECRLogin detect.Kind = "ecr-login"
 	// KindHarborLogin is a login to a Harbor registry.
 	KindHarborLogin detect.Kind = "harbor-login"
@@ -109,7 +111,7 @@ func (p *Provider) tokens(l Login) []detect.Token {
 		return []detect.Token{{Kind: KindQuayRobot, Value: l.Password, Offset: l.Offset, Secret: l.Username, Attribution: where}}
 	}
 	if kind == KindECRLogin {
-		where += ", temporary: expires within 12 hours of being minted"
+		where += ", " + ecrLifetime(l.Password, time.Now())
 	}
 	login := detect.Token{Kind: kind, Value: l.Host + "/" + l.Username, Offset: l.Offset, Secret: l.Password, Attribution: where}
 	peer, ok := p.peer(l.Password)

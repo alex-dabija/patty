@@ -106,6 +106,11 @@ type Finding struct {
 	// Encrypted marks passphrase-protected material, useless without a
 	// passphrase that may or may not have leaked with it; see detect.Token.
 	Encrypted bool `json:"encrypted,omitempty"`
+	// Canary marks a canary token, a tripwire planted to raise an alert
+	// whenever it is used: known from its shape (see detect.Token) or from
+	// its provider's answer to --verify. It is never revoked, and the report
+	// says to leave it alone.
+	Canary bool `json:"canary,omitempty"`
 	// Opaque marks secret material of no recognised shape, a plaintext
 	// Kubernetes Secret, which nothing can verify; see detect.KindInfo.
 	Opaque       bool                 `json:"opaque,omitempty"`
@@ -277,6 +282,7 @@ func NewFinding(registry *detect.Registry, tok detect.Token) *Finding {
 		ChecksumVerified: tok.ChecksumVerified,
 		Attribution:      tok.Attribution,
 		Encrypted:        tok.Encrypted,
+		Canary:           tok.Canary,
 		Opaque:           registry.Info(tok.Kind).Opaque,
 		Secret:           tok.Secret,
 	}
@@ -284,7 +290,7 @@ func NewFinding(registry *detect.Registry, tok detect.Token) *Finding {
 
 // Detected rebuilds the detect.Token a finding stands for.
 func (f Finding) Detected() detect.Token {
-	return detect.Token{Kind: f.Kind, Value: f.Token, Secret: f.Secret, Attribution: f.Attribution}
+	return detect.Token{Kind: f.Kind, Value: f.Token, Secret: f.Secret, Attribution: f.Attribution, Canary: f.Canary}
 }
 
 // complete takes over the companion secret and attribution of another
@@ -299,8 +305,9 @@ func (f *Finding) complete(secret, attribution string) {
 
 // SortFindings orders active credentials first, then the ones nothing has
 // rejected, then opaque material nothing can verify, then the rejected
-// ones; within a group material that is usable as it is before
-// passphrase-protected material, then by kind and fingerprint.
+// ones, then canary tokens, which are no leak at all; within a group
+// material that is usable as it is before passphrase-protected material,
+// then by kind and fingerprint.
 func SortFindings(fs []Finding) {
 	sort.Slice(fs, func(i, j int) bool {
 		if a, b := rank(fs[i]), rank(fs[j]); a != b {
@@ -317,6 +324,9 @@ func SortFindings(fs []Finding) {
 }
 
 func rank(f Finding) int {
+	if f.Canary {
+		return 4
+	}
 	if f.Verification != nil {
 		switch f.Verification.Status {
 		case detect.StatusActive:
@@ -751,6 +761,7 @@ type Summary struct {
 	Skipped  int
 	Tokens   int
 	Active   int
+	Canaries int
 	Bytes    int64
 	Objects  int
 	Duration time.Duration
@@ -779,8 +790,11 @@ func Summarize(results []Result) Summary {
 			}
 			seen[f.Fingerprint] = true
 			s.Tokens++
-			if f.Verification != nil && f.Verification.Status == detect.StatusActive {
+			if f.Active() {
 				s.Active++
+			}
+			if f.Canary {
+				s.Canaries++
 			}
 		}
 	}

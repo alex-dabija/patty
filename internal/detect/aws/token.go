@@ -69,7 +69,12 @@ func keyAt(content []byte, start int) (detect.Token, bool) {
 		kind = KindTemporaryKey
 	}
 	id := string(content[start:end])
-	return detect.Token{Kind: kind, Value: id, Offset: start, Attribution: "account " + Account(id)}, true
+	tok := detect.Token{Kind: kind, Value: id, Offset: start, Attribution: "account " + Account(id)}
+	if service := canaryService(id); service != "" {
+		tok.Canary = true
+		tok.Attribution += ", canary token (" + service + ")"
+	}
+	return tok, true
 }
 
 // Account decodes the twelve-digit account id a key id was issued in. The
@@ -77,6 +82,9 @@ func keyAt(content []byte, start int) (detect.Token, bool) {
 // six hold the account id, shifted left by seven bits behind a sign bit.
 // Exported so callers and tests can check the attribution.
 func Account(keyID string) string {
+	if len(keyID) <= prefixLen {
+		return ""
+	}
 	raw, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(keyID[prefixLen:])
 	if err != nil || len(raw) < 6 {
 		return ""

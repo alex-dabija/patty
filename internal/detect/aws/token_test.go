@@ -45,6 +45,9 @@ func TestAccount(t *testing.T) {
 	if Account("AKIA"+strings.Repeat("0", 16)) != "" {
 		t.Error("a body outside the base32 alphabet has no account")
 	}
+	if Account("AKI") != "" || Account("AKIA") != "" {
+		t.Error("a value without a body has no account")
+	}
 }
 
 // keyFor builds a key id that decodes to the given account id.

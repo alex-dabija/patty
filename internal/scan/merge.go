@@ -22,6 +22,7 @@ func Merge(results []Result) []Finding {
 			m.Unlocks = append(m.Unlocks, f.Unlocks...)
 			m.Occurrences += f.Occurrences
 			m.complete(f.Secret, f.Attribution)
+			m.Canary = m.Canary || f.Canary
 			if m.Verification == nil {
 				m.Verification = f.Verification
 			}

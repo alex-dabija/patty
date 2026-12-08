@@ -79,13 +79,15 @@ func TestSortFindingsPutsOpaqueAfterVerifiable(t *testing.T) {
 		{Kind: "a-opaque-checked", Fingerprint: "3", Opaque: true, Verification: unverifiable},
 		{Kind: "z-unverified", Fingerprint: "4"},
 		{Kind: "a-active", Fingerprint: "5", Verification: active},
+		{Kind: "a-canary", Fingerprint: "6", Canary: true, Verification: &detect.Verification{Status: detect.StatusCanary}},
+		{Kind: "a-canary-unverified", Fingerprint: "7", Canary: true},
 	}
 	SortFindings(fs)
 	var order []string
 	for _, f := range fs {
 		order = append(order, f.Fingerprint)
 	}
-	if got := strings.Join(order, ""); got != "54231" {
-		t.Fatalf("order %s: active, unverified, opaque, revoked", got)
+	if got := strings.Join(order, ""); got != "5423167" {
+		t.Fatalf("order %s: active, unverified, opaque, revoked, canary", got)
 	}
 }

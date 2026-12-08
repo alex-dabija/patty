@@ -20,10 +20,13 @@ const region = "us-east-1"
 // signed with the key pair; the call needs no permission and every key can
 // make it. It is recorded in the owner's CloudTrail, which is intended. A
 // key id without its secret, or a temporary key without its session token,
-// cannot be checked at all.
+// cannot be checked at all. A key of a canary token account is not sent
+// anywhere: the call would fire the alert it is planted for.
 func (p *Provider) Verify(ctx context.Context, tok detect.Token) detect.Verification {
 	secret, session := credentials(tok)
-	switch {
+	switch service := canaryService(tok.Value); {
+	case service != "":
+		return detect.Verification{Status: detect.StatusCanary, Detail: canaryUnverified(service)}
 	case secret == "":
 		return detect.Verification{Status: detect.StatusUnverifiable, Detail: "secret not found near the key id"}
 	case tok.Kind == KindTemporaryKey && session == "":
@@ -33,7 +36,12 @@ func (p *Provider) Verify(ctx context.Context, tok detect.Token) detect.Verifica
 	if err != nil {
 		return classify(err, tok.Kind)
 	}
-	return detect.Verification{Status: detect.StatusActive, Detail: sdk.ToString(out.Arn) + ", account " + sdk.ToString(out.Account)}
+	arn := sdk.ToString(out.Arn)
+	detail := arn + ", account " + sdk.ToString(out.Account)
+	if canaryARN(arn) {
+		return detect.Verification{Status: detect.StatusCanary, Detail: detail + ": a canary token (" + canarytokensOrg + "), this check has most likely fired its alert"}
+	}
+	return detect.Verification{Status: detect.StatusActive, Detail: detail}
 }
 
 // classify turns an STS error into a verdict. Only the explicit

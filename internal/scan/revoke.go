@@ -23,11 +23,12 @@ const (
 )
 
 // Revocable returns the distinct active credentials across results that
-// their provider's revocation endpoint accepts, active ones first.
+// their provider's revocation endpoint accepts, active ones first. A canary
+// token is never among them.
 func Revocable(results []Result, registry *detect.Registry) []Finding {
 	var out []Finding
 	for _, f := range Merge(results) {
-		if f.Active() && registry.Revocable(f.Kind) {
+		if f.Active() && !f.Canary && registry.Revocable(f.Kind) {
 			out = append(out, f)
 		}
 	}

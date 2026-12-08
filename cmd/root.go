@@ -143,7 +143,9 @@ and against the Grafana and GitLab hosts the scanned content itself
 names, under the same restrictions. An unencrypted SSH key is offered
 to github.com once, with no command, after GitHub's published host key
 fingerprints were checked. A PagerDuty routing key is never verified:
-the only test would page the on-call.
+the only test would page the on-call. Nor is an AWS key of an account
+known to issue canary tokens, tripwires planted to raise an alert when
+used: the report marks canaries and says to leave them alone.
 
 Every credential comes with advice: where its owner revokes it, whether it
 is still configured on this machine, and what its history needs.

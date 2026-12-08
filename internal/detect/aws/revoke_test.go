@@ -49,6 +49,7 @@ func TestRevokeRefusals(t *testing.T) {
 		{"role", pairOf(KindAccessKey, "live-role", mixed), "arn:aws:sts::123456789012:assumed-role/Deploy/i-0abc is not an IAM user", 1},
 		{"root", pairOf(KindAccessKey, "live-root", mixed), "arn:aws:iam::123456789012:root is not an IAM user", 1},
 		{"access denied", pairOf(KindAccessKey, "live-denied", mixed), "this key is not allowed to deactivate itself; deactivate it in the IAM console", 2},
+		{"canary named by STS", pairOf(KindAccessKey, "live-canary", mixed), "arn:aws:iam::123456789012:user/canarytokens.com@@example is a canary token (canarytokens.org); leave it live: it is a tripwire, not a leak", 1},
 		{"already dead", pairOf(KindAccessKey, "dead", mixed), "InvalidClientTokenId: The security token included in the request is invalid.", 1},
 		{"wrong secret", pairOf(KindAccessKey, "wrongsecret", mixed), "SignatureDoesNotMatch: ", 1},
 	}

@@ -33,11 +33,11 @@ Each distinct credential is listed once, with every place it was found across al
                    orphaned: no branch, tag or PR reaches this commit · force-pushed away from main on 2026-01-06 by jane
 ```
 
-Each credential is three things: the first line says what it is, the location lines say where it was found and how reachable that still is, and the `↳` lines say what to do about it. Active credentials come first. Revoke them before anything else.
+Each credential is three things: the first line says what it is, the location lines say where it was found and how reachable that still is, and the `↳` lines say what to do about it. Active credentials come first. Revoke them before anything else. [Canary tokens](#canary-tokens) come last: they are tripwires, not leaks, and are left alone.
 
 ## What the first line says
 
-The kind names the provider and the family: `github-pat`, `slack-bot-token`, `kubernetes-client-certificate`. The [detection table](how-it-works.md#detection) lists every kind. After the redacted value and the [fingerprint](#fingerprints) comes what the credential's own shape reveals about its owner, and with `--verify`, what its provider says about it. A verification that could not be completed (network, rate limit, an unexpected answer) is *unknown*, never a verdict; a credential nobody can be asked about is *unverifiable*.
+The kind names the provider and the family: `github-pat`, `slack-bot-token`, `kubernetes-client-certificate`. The [detection table](how-it-works.md#detection) lists every kind. After the redacted value and the [fingerprint](#fingerprints) comes what the credential's own shape reveals about its owner, and with `--verify`, what its provider says about it. A verification that could not be completed (network, rate limit, an unexpected answer) is *unknown*, never a verdict; a credential nobody can be asked about is *unverifiable*; a [canary token](#canary-tokens) is *canary*, with or without `--verify`.
 
 ### GitHub
 
@@ -54,6 +54,8 @@ A token names the workspace (team) and the user or bot it was issued to; a webho
 ### AWS
 
 A key id names the account it was issued in, and whether its secret was found next to it (*key pair*) or not (*key id only, secret not found nearby*). With `--verify`, an active key shows the ARN of the user or role session it belongs to. A key id found without its secret cannot be verified and is *unverifiable*: treat it as live.
+
+A key of an account known to issue nothing but [canary tokens](#canary-tokens) adds *canary token (canarytokens.org)*, or *canary token (another canary service)*, to its attribution and is *canary* from the start. `--verify` does not send it: its detail reads *canary token (canarytokens.org): not verified, verifying would fire its alert*. A key of an account patty does not know as a canary account is verified as usual; when STS names a canarytokens.org user as its owner (`arn:aws:iam::…:user/canarytokens.com@@…`), it is *canary* rather than *ACTIVE*, with the ARN and *this check has most likely fired its alert*.
 
 ### Google Cloud
 
@@ -132,10 +134,17 @@ The `↳` lines under a credential its provider has not rejected yet say what to
 - **local** -- the credential is also configured on the machine running patty, and the line names the file or variable. Replace it there, or the next commit leaks it again. [Where credentials live locally](#where-credentials-live-locally) lists what is checked.
 - **history** -- per repository, whether the token sits in branch history (yours to rewrite with [`git filter-repo`](https://github.com/newren/git-filter-repo) and force-push), only in pull request refs or in orphaned commits (only [GitHub Support](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository) can purge those).
 - **audit** -- for providers that keep a usage log, where to look for what the credential was used for while it was exposed, and what the provider does on its own when it spots a leak. This line stays even for a key that is dead by now. [Auditing use](#auditing-use) has the list.
+- **canary** -- for a [canary token](#canary-tokens), instead of all of the above: leave it live and where it is, do not revoke it or rewrite it out of history, and if `--verify` set it off, tell its owner the alert came from this scan.
+
+## Canary tokens
+
+A canary token is a credential planted as a tripwire: security teams put AWS keys from [canarytokens.org](https://canarytokens.org) and similar services into documentation and repositories, and any use of such a key, even a call that only asks whom it belongs to, alerts whoever planted it. Finding one is not a leak. Using it raises a false alarm, and revoking it or rewriting it out of history disarms the tripwire. So the report marks it *canary*, lists canaries after every other credential, counts them in the first line (*5 credentials found (2 active, 1 canary)*), and gives it a single *canary* line: leave it alone.
+
+patty recognises a canary in two ways. Offline, from the key's shape: an AWS key id names the account it was issued in, and a key of an account known to issue nothing but canary keys is a canary before anything is asked, with or without `--verify`, and is never sent anywhere. After the fact, from the provider's answer: a key of another account is verified as usual, and when the answer names a canary (the IAM user `canarytokens.com@@…`), the key is reported as a canary, not as active; that check has most likely set off the alert already, which the detail says. Either way `--revoke` never submits a canary, and `patty revoke` skips one whose shape gives it away. In the JSON a canary has `"canary": true`, its verification `"status": "canary"`, and the summary counts them in `"canaries"`. To keep known canaries out of later reports, pass their fingerprints to `--ignore`.
 
 ## Revoking
 
-Each credential is revoked through its own provider's API. `--revoke` implies `--verify` and only ever submits credentials the provider just confirmed as active. It shows what it is about to revoke and asks; without a terminal it refuses unless `--yes` is given, so a cron job cannot revoke by accident.
+Each credential is revoked through its own provider's API. `--revoke` implies `--verify` and only ever submits credentials the provider just confirmed as active, never a [canary token](#canary-tokens). It shows what it is about to revoke and asks; without a terminal it refuses unless `--yes` is given, so a cron job cannot revoke by accident.
 
 ```bash
 patty acme --revoke                       # scan, verify, list the active credentials, ask, revoke
@@ -168,7 +177,7 @@ Revoking a **bot token** deactivates the app's installation in that workspace: t
 
 ### AWS
 
-AWS has no endpoint for reporting a leaked key, so `--revoke` does the next best thing: it deactivates the key through [`iam:UpdateAccessKey`](https://docs.aws.amazon.com/IAM/latest/APIReference/API_UpdateAccessKey.html), signed with the key itself, on the IAM user the key belongs to. That works when the key pair is complete and its user may manage its own access keys; when it may not, the report says *this key is not allowed to deactivate itself* and points at the IAM console. A key that belongs to a role session or the root user, and any temporary key, cannot be handled this way. The key is set to *Inactive*, which its owner can undo; deleting it for good (`aws iam delete-access-key`) is left to them. There is no dry run.
+AWS has no endpoint for reporting a leaked key, so `--revoke` does the next best thing: it deactivates the key through [`iam:UpdateAccessKey`](https://docs.aws.amazon.com/IAM/latest/APIReference/API_UpdateAccessKey.html), signed with the key itself, on the IAM user the key belongs to. That works when the key pair is complete and its user may manage its own access keys; when it may not, the report says *this key is not allowed to deactivate itself* and points at the IAM console. A key that belongs to a role session or the root user, and any temporary key, cannot be handled this way. A [canary token](#canary-tokens) is refused: a key of a known canary account before any request, one whose user STS names as a canary after `sts:GetCallerIdentity` and before `iam:UpdateAccessKey`. The key is set to *Inactive*, which its owner can undo; deleting it for good (`aws iam delete-access-key`) is left to them. There is no dry run.
 
 By hand: IAM console → Users → the user → Security credentials → deactivate, then delete the key; or `aws iam update-access-key --access-key-id <id> --status Inactive` followed by `aws iam delete-access-key --access-key-id <id>`. Then check CloudTrail for what the key did since the commit that leaked it. A key that lands in a public GitHub repository is usually noticed by AWS within minutes, which attaches the `AWSCompromisedKeyQuarantine` policy to the user: that limits what the key may do (no new users, roles or instances) but does not deactivate it. Temporary keys (`ASIA`) expire on their own within hours; find and stop the process or role session that minted them, or use *Revoke sessions* on the role.
 
@@ -288,7 +297,7 @@ Every credential is shown with a **fingerprint** (`fp b492588d8d3ffbbb`): the fi
 
 ## What leaves your machine
 
-Without `--verify` or `--revoke`, nothing. The credentials patty finds are not sent anywhere unless you ask for that. With `--verify`, each found credential goes to its provider once, as listed below; `--revoke` and `patty revoke` add the revocation requests. Age identities, PGP keys, Anthropic refresh tokens, PagerDuty routing keys, GitLab tokens other than personal access, runner and deploy tokens, encrypted SSH keys, TLS keys and cosign keys are never sent anywhere, with or without `--verify`: there is no one to ask, or asking would have consequences.
+Without `--verify` or `--revoke`, nothing. The credentials patty finds are not sent anywhere unless you ask for that. With `--verify`, each found credential goes to its provider once, as listed below; `--revoke` and `patty revoke` add the revocation requests. Age identities, PGP keys, Anthropic refresh tokens, PagerDuty routing keys, GitLab tokens other than personal access, runner and deploy tokens, encrypted SSH keys, TLS keys, cosign keys and AWS keys of known [canary token](#canary-tokens) accounts are never sent anywhere, with or without `--verify`: there is no one to ask, or asking would have consequences.
 
 ### GitHub
 
@@ -304,7 +313,7 @@ A personal access token makes one `GET /api/v4/personal_access_tokens/self` per 
 
 ### AWS
 
-A key pair signs one `sts:GetCallerIdentity` call, which needs no permission and is not retried; it is recorded in CloudTrail in the key owner's account, so the owner can see that the key was checked. A key id without its secret is not sent anywhere. `--revoke` signs one more `sts:GetCallerIdentity` and one `iam:UpdateAccessKey`.
+A key pair signs one `sts:GetCallerIdentity` call, which needs no permission and is not retried; it is recorded in CloudTrail in the key owner's account, so the owner can see that the key was checked. A key id without its secret is not sent anywhere, and neither is a key of an account known to issue [canary tokens](#canary-tokens): the call would fire the canary's alert. `--revoke` signs one more `sts:GetCallerIdentity` and one `iam:UpdateAccessKey`, the latter never for a key STS names as a canary.
 
 ### Google Cloud
 

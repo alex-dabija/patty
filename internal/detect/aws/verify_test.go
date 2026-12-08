@@ -82,6 +82,7 @@ func server(t *testing.T) (*Provider, func() []call) {
 				"live-role":   "arn:aws:sts::123456789012:assumed-role/Deploy/i-0abc",
 				"live-root":   "arn:aws:iam::123456789012:root",
 				"live-denied": "arn:aws:iam::123456789012:user/bob",
+				"live-canary": "arn:aws:iam::123456789012:user/canarytokens.com@@example",
 			}[keyID]
 			if arn == "" {
 				fail(http.StatusForbidden, "InvalidClientTokenId", "unknown test key")
@@ -129,6 +130,7 @@ func TestVerify(t *testing.T) {
 		{"temporary without session token", pairOf(KindTemporaryKey, "live-user", mixed), detect.StatusUnverifiable, "session token not found near the key id; a temporary key is only accepted together with it", 0},
 		{"live user", pairOf(KindAccessKey, "live-user", mixed), detect.StatusActive, "arn:aws:iam::123456789012:user/alice, account 123456789012", 1},
 		{"live role session", pairOf(KindTemporaryKey, "live-role", mixed+"\n"+long), detect.StatusActive, "arn:aws:sts::123456789012:assumed-role/Deploy/i-0abc, account 123456789012", 1},
+		{"canary named by STS", pairOf(KindAccessKey, "live-canary", mixed), detect.StatusCanary, "arn:aws:iam::123456789012:user/canarytokens.com@@example, account 123456789012: a canary token (canarytokens.org), this check has most likely fired its alert", 1},
 		{"deleted", pairOf(KindAccessKey, "dead", mixed), detect.StatusRevoked, "key deleted or deactivated", 1},
 		{"temporary rejected", pairOf(KindTemporaryKey, "dead", mixed+"\n"+long), detect.StatusRevoked, "session token no longer accepted", 1},
 		{"wrong secret", pairOf(KindAccessKey, "wrongsecret", mixed), detect.StatusUnknown, "key id exists but the secret found next to it is not its secret", 1},

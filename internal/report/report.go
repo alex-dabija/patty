@@ -102,8 +102,15 @@ func Text(w io.Writer, results []scan.Result, o Options) {
 	}
 
 	head := fmt.Sprintf("%d %s found", len(findings), Plural(len(findings), "credential", "credentials"))
+	var counts []string
 	if s.Active > 0 {
-		head += o.paint(red+bold, fmt.Sprintf(" (%d active)", s.Active))
+		counts = append(counts, o.paint(red+bold, fmt.Sprintf("%d active", s.Active)))
+	}
+	if s.Canaries > 0 {
+		counts = append(counts, o.paint(green, fmt.Sprintf("%d %s", s.Canaries, Plural(s.Canaries, "canary", "canaries"))))
+	}
+	if len(counts) > 0 {
+		head += " (" + strings.Join(counts, ", ") + ")"
 	}
 	p.f("\n%s %s\n", o.paint(bold, head), o.paint(dim, footer(s)))
 
@@ -121,6 +128,9 @@ func Text(w io.Writer, results []scan.Result, o Options) {
 			case detect.StatusRevoked:
 				color = green
 			}
+		}
+		if f.Canary {
+			state, color = string(detect.StatusCanary), green
 		}
 		p.f("\n%s %-10s %-24s %s  %s", o.paint(color, "●"), o.paint(color, state), f.Kind, o.paint(bold, value), o.paint(dim, "fp "+f.Fingerprint))
 		if f.Attribution != "" {
@@ -184,11 +194,18 @@ type Step struct {
 // before "+N more".
 const unlockLimit = 3
 
+// canaryAdvice is all the report says about a canary token.
+const canaryAdvice = "a tripwire that alerts its owner whenever it is used: leave it live and where it is, and do not revoke it or rewrite it out of history; if --verify set it off, tell its owner the alert came from this scan"
+
 // Remediation says what to do about a credential: what it unlocks in the
 // scanned repositories when its provider can tell, how to revoke it, where
 // it is still configured on this machine, and what its history needs. A
-// credential its provider already rejects needs nothing.
+// credential its provider already rejects needs nothing, and a canary
+// token only the advice to leave it alone.
 func Remediation(f scan.Finding, registry *detect.Registry) []Step {
+	if f.Canary {
+		return []Step{{"canary", canaryAdvice}}
+	}
 	var steps []Step
 	provider := registry.ProviderName(f.Kind)
 	if info := registry.Info(f.Kind); info.UnlocksLabel != "" {
@@ -456,6 +473,7 @@ type summary struct {
 	Skipped      int   `json:"skipped"`
 	Tokens       int   `json:"tokens"`
 	Active       int   `json:"active"`
+	Canaries     int   `json:"canaries,omitempty"`
 	Objects      int   `json:"objects"`
 	Bytes        int64 `json:"bytes"`
 }
@@ -465,7 +483,7 @@ type summary struct {
 func JSON(w io.Writer, results []scan.Result, o Options) error {
 	s := scan.Summarize(results)
 	out := Output{
-		Summary: summary{Repositories: s.Repos, Files: s.Files, Failed: s.Failed, Skipped: s.Skipped, Tokens: s.Tokens, Active: s.Active, Objects: s.Objects, Bytes: s.Bytes},
+		Summary: summary{Repositories: s.Repos, Files: s.Files, Failed: s.Failed, Skipped: s.Skipped, Tokens: s.Tokens, Active: s.Active, Canaries: s.Canaries, Objects: s.Objects, Bytes: s.Bytes},
 		Results: make([]scan.Result, len(results)),
 	}
 	for i, r := range results {

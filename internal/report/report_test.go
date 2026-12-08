@@ -219,6 +219,42 @@ func TestRemediationForKeyPairs(t *testing.T) {
 	if steps := Remediation(unverified, registry); len(steps) != 2 || !strings.HasSuffix(steps[0].Text, "; or with --verify --revoke") {
 		t.Fatalf("unverified: %+v", steps)
 	}
+	loc := []scan.Location{{Repo: "acme/docs", Commit: &gitrepo.Commit{}, Refs: []string{"refs/heads/main"}}}
+	for _, v := range []*detect.Verification{nil, {Status: detect.StatusCanary}} {
+		canary := scan.Finding{Kind: aws.KindAccessKey, Canary: true, Verification: v, Locations: loc, Local: []string{"~/.aws/credentials"}}
+		steps := Remediation(canary, registry)
+		if len(steps) != 1 || steps[0].Label != "canary" || !strings.Contains(steps[0].Text, "leave it live") || !strings.Contains(steps[0].Text, "do not revoke it") {
+			t.Fatalf("a canary only gets the advice to leave it alone, verified or not: %+v", steps)
+		}
+	}
+}
+
+func TestTextMarksCanaries(t *testing.T) {
+	loc := []scan.Location{{Repo: "acme/security", Path: "docs/tripwires.md", Line: 3, ObjectType: "blob", Commit: &gitrepo.Commit{SHA: "abcdef0123456789", Date: "2026-09-10T11:47:06+02:00"}, Refs: []string{"refs/heads/main"}}}
+	rs := []scan.Result{{Target: "acme/security", Findings: []scan.Finding{
+		{Provider: "AWS", Kind: aws.KindAccessKey, Fingerprint: "eeee", Token: "AKIA-ID", Redacted: "AKIA-…D", Attribution: "account 171436882533, canary token (canarytokens.org), key pair", Canary: true, Locations: loc,
+			Verification: &detect.Verification{Status: detect.StatusCanary, Detail: "canary token (canarytokens.org): not verified, verifying would fire its alert"}},
+	}}}
+	var buf bytes.Buffer
+	Text(&buf, rs, Options{Providers: registry})
+	out := buf.String()
+	for _, want := range []string{"1 credential found (1 canary)", "● canary     aws-access-key", "not verified, verifying would fire its alert", "↳ canary   a tripwire that alerts its owner whenever it is used: leave it live"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"ACTIVE", "↳ revoke", "↳ history", "↳ audit"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("a canary gets no %q:\n%s", unwanted, out)
+		}
+	}
+	buf.Reset()
+	if err := JSON(&buf, rs, Options{Providers: registry}); err != nil {
+		t.Fatal(err)
+	}
+	if out := buf.String(); !strings.Contains(out, `"canary": true`) || !strings.Contains(out, `"canaries": 1`) || !strings.Contains(out, `"status": "canary"`) {
+		t.Fatalf("the JSON marks the canary:\n%s", out)
+	}
 }
 
 func TestTextShowsAttributionPerProvider(t *testing.T) {

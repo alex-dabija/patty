@@ -15,6 +15,13 @@ const (
 	// StatusUnknown means the check could not be completed (network, rate
 	// limit, an unexpected answer). It is never treated as proof of anything.
 	StatusUnknown VerifyStatus = "unknown"
+	// StatusCanary means the credential is a canary token: a tripwire its
+	// owner planted so that any use of it raises an alert. It is not a leak
+	// to revoke but meant to stay live where it is. A provider reports it
+	// without a request when the token's shape names a canary (Token.Canary),
+	// since the check itself would fire the alert, and after a request when
+	// the answer names one.
+	StatusCanary VerifyStatus = "canary"
 )
 
 // Verification is the result of Provider.Verify.

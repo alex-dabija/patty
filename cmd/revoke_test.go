@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/base32"
 	"strings"
 	"testing"
 
@@ -65,6 +66,25 @@ func TestRevokeRefusesWithoutTerminalOrYes(t *testing.T) {
 	if err := runRevoke(rc, nil, r); err == nil || err.Error() != "nothing to revoke" || !strings.Contains(stderr.String(), "slack-webhook credentials cannot be revoked") {
 		t.Fatalf("webhook: %v\n%s", err, stderr.String())
 	}
+	// A key of a canary token account is skipped before anything is sent:
+	// the default registry's AWS endpoints are real, so a request would
+	// not go unnoticed. 171436882533 is a canarytokens.org account.
+	stderr.Reset()
+	rc.SetIn(strings.NewReader("aws_access_key_id = " + awsKeyOf(171436882533) + "\naws_secret_access_key = " + strings.Repeat("Ab1+", 10) + "\n"))
+	if err := runRevoke(rc, nil, r); err == nil || err.Error() != "nothing to revoke" || !strings.Contains(stderr.String(), "a canary token, a tripwire to leave live") {
+		t.Fatalf("canary: %v\n%s", err, stderr.String())
+	}
+}
+
+// awsKeyOf builds, at runtime, an access key id that decodes to account.
+func awsKeyOf(account uint64) string {
+	var raw [10]byte
+	v := account << 7
+	for i := 5; i >= 0; i-- {
+		raw[i] = byte(v)
+		v >>= 8
+	}
+	return "AKIA" + base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:])
 }
 
 func TestProviderNames(t *testing.T) {

@@ -8,7 +8,10 @@
 // with one sts:GetCallerIdentity call, or deactivated, with
 // iam:UpdateAccessKey on its own user. Both calls are signed with the key
 // itself and are recorded in the owner's CloudTrail, which is intended: the
-// owner sees that the key was checked.
+// owner sees that the key was checked. The exception is a canary token,
+// a key planted as a tripwire: one from a known canary account is never
+// sent anywhere, and one STS names as a canary is reported as such and
+// never deactivated.
 package aws
 
 import (

@@ -43,6 +43,12 @@ type Token struct {
 	// encrypted private key. The report lists such findings after the ones
 	// that are usable as they are.
 	Encrypted bool
+	// Canary reports that the token's shape names a canary token, a
+	// tripwire planted to raise an alert whenever it is used: an AWS key of
+	// an account that issues nothing but canary keys. Verify reports such a
+	// token as StatusCanary without contacting anyone, revocation never
+	// touches it, and the report says to leave it alone.
+	Canary bool
 	// Secret is the material a credential needs besides Value when it is made
 	// of several strings: the secret access key found next to an AWS key id,
 	// and the session token of a temporary one. Its layout is the provider's

@@ -50,7 +50,8 @@ none, so a value never has to touch the shell history:
 Anything that is not a well-formed token is ignored, and so is a token of
 a kind no API revokes: the report says where to revoke or how to rotate
 those by hand, and the detection table in docs/how-it-works.md says for
-every kind whether --revoke handles it.`,
+every kind whether --revoke handles it. A canary token, a key planted as
+a tripwire, is skipped without a request.`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runRevoke(cmd, args, revocation{registry: providers.Default(), yes: yes})
@@ -83,7 +84,11 @@ func runRevoke(cmd *cobra.Command, args []string, r revocation) error {
 	}
 	var findings []scan.Finding
 	for _, tok := range tokens {
-		if !r.registry.Revocable(tok.Kind) {
+		switch {
+		case tok.Canary:
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "skipping %s (%s): a canary token, a tripwire to leave live; using it would fire its alert\n", detect.Redact(tok.Value), tok.Fingerprint())
+			continue
+		case !r.registry.Revocable(tok.Kind):
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "skipping %s (%s): %s credentials cannot be revoked through the API\n", detect.Redact(tok.Value), tok.Fingerprint(), tok.Kind)
 			continue
 		}

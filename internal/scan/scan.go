@@ -34,6 +34,10 @@ type Options struct {
 	Providers *detect.Registry
 	// Verify checks each credential found against its provider's API.
 	Verify bool
+
+	// verdicts holds the providers' answers for the run, set by Run; nil
+	// asks every time.
+	verdicts *verdicts
 }
 
 func (o Options) providers() *detect.Registry {

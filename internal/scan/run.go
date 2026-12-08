@@ -43,8 +43,13 @@ type RunOptions struct {
 const sizeSlack = 3
 
 // Run scans all targets and calls onResult as each completes, one call at
-// a time. Results are returned in target order.
+// a time. Results are returned in target order. With Verify, a credential
+// several targets hold is verified once, and each of them reports the same
+// answer.
 func Run(ctx context.Context, targets []source.Target, opts RunOptions, onResult func(Result)) []Result {
+	if opts.Verify {
+		opts.verdicts = newVerdicts()
+	}
 	results := make([]Result, len(targets))
 	parallel := max(opts.Parallel, 1)
 	sem := make(chan struct{}, parallel)
@@ -201,7 +206,7 @@ func withFiles(ctx context.Context, t source.Target, repo *gitrepo.Repo, opts Op
 	res.Stats.Duration += files.Stats.Duration
 	res.Notes = append(res.Notes, files.Notes...)
 	if verifyAll {
-		verify(ctx, opts.providers(), res.Findings)
+		verify(ctx, opts, res.Findings)
 		SortFindings(res.Findings)
 	}
 	return res

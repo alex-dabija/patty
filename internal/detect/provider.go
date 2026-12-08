@@ -23,7 +23,10 @@ type Provider interface {
 	Find(content []byte) []Token
 	// Verify asks the provider whether the credential is still accepted.
 	// Only the provider's explicit invalid-credentials answer is reported as
-	// revoked; anything else that is not a clean acceptance is unknown.
+	// revoked; anything else that is not a clean acceptance is unknown. It
+	// does not read tok.Attribution, which differs with where the credential
+	// was found: a scan asks once per run for each credential and hands the
+	// answer to every repository that holds it.
 	Verify(ctx context.Context, tok Token) Verification
 	// LocalSources lists where tools keep this provider's credentials on a
 	// developer machine.

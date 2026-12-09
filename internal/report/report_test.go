@@ -483,14 +483,3 @@ func TestTextRendersFileLocations(t *testing.T) {
 		t.Fatalf("json:\n%s", buf.String())
 	}
 }
-
-func TestElideLongWords(t *testing.T) {
-	long := "age1pq1" + strings.Repeat("q", 1952)
-	got := elideLongWords("recipient " + long + " (post-quantum)")
-	if want := "recipient " + long[:40] + "…" + long[len(long)-24:] + " (post-quantum)"; got != want {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	if short := "ed25519, unencrypted, comment deploy@ci"; elideLongWords(short) != short {
-		t.Fatalf("short words must stay whole: %q", elideLongWords(short))
-	}
-}

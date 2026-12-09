@@ -129,9 +129,9 @@ func TestDirCorrelatesPostQuantumIdentities(t *testing.T) {
 	write(t, filepath.Join(dir, "keys.txt"), "# public key: "+r+"\n"+id.String()+"\n")
 	write(t, filepath.Join(dir, ".sops.yaml"), "creation_rules:\n  - age: "+r+"\n")
 	write(t, filepath.Join(dir, "db.enc.yaml"), "password: ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]\nsops:\n    age:\n        - recipient: "+r+"\n          enc: irrelevant\n    version: 3.11.0\n")
-	res, err := Dir(context.Background(), "fixture", dir, Options{Providers: defaultProviders, Workers: 2})
-	if err != nil || len(res.Findings) != 1 {
-		t.Fatalf("%d findings, %v", len(res.Findings), err)
+	res := runLocal(t, source.Target{Display: "fixture", Dir: dir})[0]
+	if len(res.Findings) != 1 {
+		t.Fatalf("%d findings", len(res.Findings))
 	}
 	f := res.Findings[0]
 	if f.Kind != sops.KindAge || !strings.HasSuffix(f.Attribution, "(post-quantum)") {

@@ -77,8 +77,8 @@ func (*Provider) Find(content []byte) []detect.Token {
 }
 
 // identityAt checks the shape of an identity at start, then its checksum
-// by deriving the recipient. The attribution holds the whole recipient;
-// the text report shortens it.
+// by deriving the recipient. The attribution shows a post-quantum
+// recipient, 1,959 characters, by its first 40 and last 24.
 func (f ageFormat) identityAt(content []byte, start int) (detect.Token, bool) {
 	end := start + len(f.identityPrefix) + ageBodyLen
 	if end > len(content) || (start > 0 && detect.IsAlnum(content[start-1])) || detect.AlnumAt(content, end) {
@@ -92,7 +92,7 @@ func (f ageFormat) identityAt(content []byte, start int) (detect.Token, bool) {
 	if err != nil {
 		return detect.Token{}, false
 	}
-	attribution := "recipient " + recipient
+	attribution := "recipient " + detect.Elide(recipient, 40, 24)
 	if f.note != "" {
 		attribution += " (" + f.note + ")"
 	}

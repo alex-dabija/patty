@@ -121,8 +121,8 @@ func TestFindHybridAgeIdentity(t *testing.T) {
 	if tok.Kind != KindAge || tok.Value != secret || !tok.ChecksumVerified || tok.Offset != strings.Index(string(content), secret) {
 		t.Fatalf("unexpected token %+v", tok)
 	}
-	if tok.Attribution != "recipient "+recipient+" (post-quantum)" {
-		t.Fatalf("attribution must name the whole recipient, got %.80q", tok.Attribution)
+	if want := "recipient " + recipient[:40] + "…" + recipient[len(recipient)-24:] + " (post-quantum)"; tok.Attribution != want {
+		t.Fatalf("attribution %q, want %q", tok.Attribution, want)
 	}
 	if r, ok := Recipient(secret); !ok || r != recipient {
 		t.Fatalf("Recipient = %.40q…, %v", r, ok)

@@ -11,15 +11,17 @@ Everything git knows about a repository lives in its object database. Refs (bran
 | Force-pushed and deleted commits | `git commit --amend`, `rebase`, `push --force`, branch deletion | GitHub keeps serving them by SHA; the [activity feed](https://docs.github.com/en/rest/repos/repos#list-repository-activities) lists the SHAs |
 | Reflog, stashes, dangling objects | Local rewrites | Whoever has that working copy -- often the very machine an incident investigation runs on |
 | Commit messages and tag messages | `git commit -m "token is ghp_..."` | Everyone; file scanners skip them |
+| Issues, pull requests, reviews and comments | A config or log pasted into a bug report, a token quoted in a review | Everyone who can read the repository; editing the text out leaves it in the post's edit history, renaming an issue or pull request leaves the old title in its timeline |
 
-patty covers all five rows:
+patty covers all six rows:
 
 1. **Mirror, not clone.** `git clone --mirror` fetches every ref the server advertises. On GitHub that includes `refs/pull/*`, so the history of every pull request comes along.
 2. **Fetch what was rewritten.** The repository activity feed names the `before` SHA of every force push and branch deletion. patty fetches those commits by SHA -- GitHub serves any object it still holds -- and marks them as *orphaned* in the report, with the ref, date and actor of the rewrite. Commits GitHub has since pruned are counted as unavailable.
 3. **Scan objects, not diffs.** `git cat-file --batch-all-objects` lists every blob, commit and tag in the database, reachable or not. Each is read once through parallel `git cat-file --batch` streams and handed to the detector. A rewritten history shares nearly all of its blobs with the original, so this is also why it is fast: a file that appears in 10,000 commits is scanned once.
 4. **Attribute afterwards.** Only for objects that contain a token does patty look up the path (`git rev-list --objects`, once for reachable history and once for the orphaned commits), the oldest commit that introduced the object (`git log --find-object`), and the refs that still contain that commit (`git for-each-ref --contains`).
+5. **Read the conversations.** Every issue, pull request, review and comment of the repository goes through the same detector, together with every earlier version of it that GitHub keeps in its edit history and every title an issue or pull request had before; see [scanning conversations](#scanning-conversations).
 
-Local targets skip steps 1 and 2 and scan the object database as it is, reflog and stashes included.
+Local targets skip steps 1, 2 and 5 and scan the object database as it is, reflog and stashes included.
 
 ### Scanning files
 
@@ -33,6 +35,24 @@ The walk takes every regular file below the directory, reads it through the same
 - **Files larger than `--max-object`** are skipped and counted, like large objects.
 
 `.gitignore` is deliberately *not* honoured: ignored files are exactly where credentials hide. A finding in a file has a path relative to the target and no commit; the report says *on disk* for it, or *in the working tree* when the target is a repository, and a credential found both in history and on disk is one finding with every location.
+
+### Scanning conversations
+
+Some of what leaks into a repository never enters git. A bug report carries the config file or the log of a failed deploy, a pull request description the `curl` command that was tested with a real token, a reviewer quotes the token they spotted in the diff. None of that is in the object database, and a clone of the repository never sees it. Taking a token out is no fix either: GitHub keeps every earlier version of an issue, a pull request description, a review or a comment, and shows them to everyone who can read the post, under its *edited* menu. A title has no such menu, but renaming an issue or pull request adds an event to its timeline that shows the old title next to the new one.
+
+So for a GitHub repository patty reads the posts next to the repository as well as its objects, with the token it uses for the API:
+
+- **issues and pull requests**: the title and description, through `GET /repos/{owner}/{repo}/issues`, which lists both;
+- **comments** in the conversation of an issue or pull request, `GET /repos/{owner}/{repo}/issues/comments`;
+- **review comments** on lines of a diff, `GET /repos/{owner}/{repo}/pulls/comments`;
+- **commit comments**, `GET /repos/{owner}/{repo}/comments`;
+- **reviews**, the text a review was submitted with, which REST only lists per pull request and GraphQL lists for a hundred pull requests at once; an approval without text is left out;
+- **edit histories**: for every post that changed after it was written, the versions its history keeps, through GraphQL's `userContentEdits`, for a hundred posts at once. Each version is the whole text as it stood after that edit, not a diff, and is scanned like the current text. A version someone deleted from the history is gone and is not counted;
+- **earlier titles**: for every issue and pull request that changed after it was written, the old title of each rename in its timeline (`timelineItems` of type `RENAMED_TITLE_EVENT`), in the same GraphQL request as the edit histories.
+
+Each list is read a hundred posts at a time and each page is scanned as it arrives, so a repository with a million comments is never held in memory. A token is located in its post, with the post's author and date and its link, and either *in the post's current text* or *in the current title*, or, when neither holds it anymore, *edited out* or *renamed* with the date and editor of the edit or rename that took it out. A title and a description are cleaned in different ways, so a token in both is located in both. Commit and tag messages need none of this: they are git objects, and the mirror scan reads them like any other.
+
+Posts need a token. GraphQL, which holds the edit histories and the reviews, refuses anonymous requests, and sixty requests an hour would not get through a single busy repository; without a token patty says so and scans the objects only. A fine-grained token needs *Issues* and *Pull requests* read access on top of what mirroring needs. A list the token may not read does not stop the others: the repository's notes say which one was left out and why. `--no-conversations` scans the objects only, with or without a token. Discussions, wikis, releases and gists are not read.
 
 ## Detection
 
@@ -243,6 +263,8 @@ Everything more expensive happens only where a candidate asks for it: only an ob
 
 Against GitHub, a scan also spends REST API requests, from the 5,000 an hour a token gets: one to look up a repository named on the command line, one per 100 repositories to list an owner, and for each repository two to read its activity feed (one per event type, plus one per further 100 events, up to `--activity-pages` each) and, with a token, one for its contributors. At three requests a repository the limit lasts for about 1,600 repositories an hour; `--parallel` gets there sooner, not further. Mirroring and fetching are git, not API requests, and nothing `--verify` sends carries the operator's token.
 
+[Reading the conversations](#scanning-conversations) costs more, in proportion to how busy a repository has been: one REST request per 100 issues and pull requests, per 100 comments, per 100 review comments and per 100 commit comments, at least four for a quiet repository; and from the separate GraphQL limit of 5,000 points an hour, one point per 100 pull requests for their reviews and one per page of posts with any post on it that changed after it was written, for their edit histories and earlier titles (for an issue, a new comment or label counts as a change). A repository with 10,000 issues and pull requests and 50,000 comments costs about 700 REST requests and as many points. Pointed at an organization with a few such repositories, that is where the hourly limit goes; `--no-conversations` keeps a scan to the objects.
+
 When the limit runs out, patty prints one line saying until when it waits, `GitHub API rate limit reached; waiting until 12:35 (23m)`, holds every worker until GitHub resets the limit, and sends the request again: an exhausted limit makes a long run take longer, it does not leave repositories without their rewritten commits. A secondary rate limit, which GitHub imposes on bursts, is waited out as long as its `Retry-After` says, a minute if it says nothing. Ctrl-C ends a wait at once. Anonymous access gets 60 requests an hour, shared with everything else on the same IP address; waiting for that would stall a run for an hour every few dozen repositories, so without a token patty does not wait: a repository it runs out on is scanned without the commits its activity feed would have named, and its notes say so.
 
 ## Compared with gitleaks
@@ -251,7 +273,7 @@ When the limit runs out, patty prints one line saying until when it waits, `GitH
 
 | | gitleaks `git` | patty |
 |---|---|---|
-| History covered | commits reachable from refs (`git log -p --all`) | every object in the database, plus `refs/pull/*` and force-pushed or deleted commits fetched from GitHub |
+| History covered | commits reachable from refs (`git log -p --all`) | every object in the database, plus `refs/pull/*` and force-pushed or deleted commits fetched from GitHub, and every issue, pull request, review and comment with the earlier versions its edit history keeps and the titles it had before |
 | Unit of work | each commit's diff; content that appears in many commits is scanned as often | each object once |
 | The credentials in the [detection table](#detection) | regex + entropy (no rule for Anthropic OAuth tokens, PagerDuty keys, Docker configs, Docker Hub or Quay tokens, Azure storage keys or SAS tokens; a Secret manifest, a JWT, a service account key, a Grafana or routable GitLab token are matched by shape, not opened) | exact shape + checksum where the format has one (classic GitHub, Grafana service account and routable GitLab tokens), offline attribution (the org of a Grafana Cloud token, the group and user of a GitLab token), optional live check against the instance the repository names; for sops identities, the files they decrypt; Secret manifests are decoded and their values searched, JWTs classified by their claims |
 | Private keys | one regex for any armored private key block | the block is parsed and named by its public key; the report says which certificate, `authorized_keys`, `cosign.pub`, image policy or GitHub account trusts it, and `--verify` asks GitHub whether an SSH key still opens an account |

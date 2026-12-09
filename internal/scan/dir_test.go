@@ -100,7 +100,7 @@ func TestDirScansASingleFile(t *testing.T) {
 
 func TestDirCorrelatesIdentitiesWithSopsRecipients(t *testing.T) {
 	dir, id := sopsFixture(t)
-	res, err := Dir(context.Background(), "fixture", dir, Options{Providers: defaultProviders, Workers: 4, Verify: true})
+	res, err := linked(Dir(context.Background(), "fixture", dir, Options{Providers: defaultProviders, Workers: 4, Verify: true}))
 	if err != nil || len(res.Findings) != 1 {
 		t.Fatalf("%d findings, %v", len(res.Findings), err)
 	}

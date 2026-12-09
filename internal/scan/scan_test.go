@@ -322,7 +322,7 @@ func TestRepoCorrelatesIdentitiesWithSopsRecipients(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, workers := range []int{1, 4} {
-		res, err := Repo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders, Workers: workers, Verify: true})
+		res, err := linked(Repo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders, Workers: workers, Verify: true}))
 		if err != nil || len(res.Findings) != 1 {
 			t.Fatalf("workers=%d: %d findings, %v", workers, len(res.Findings), err)
 		}

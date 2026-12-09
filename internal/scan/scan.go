@@ -263,26 +263,21 @@ func Repo(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, o
 	res.Stats.Scanned = len(shas)
 	res.Stats.Bytes = c.bytes
 
-	var roots []string
-	var paths map[string]string
 	if len(c.findings) > 0 || len(c.sightings) > 0 {
-		if roots, err = orphanRoots(ctx, repo, commits); err != nil {
+		a, err := newAttributor(ctx, name, repo, commits, remote.Rewrites)
+		if err != nil {
 			return res, err
 		}
-		if paths, err = objectPaths(ctx, repo, roots); err != nil {
-			return res, err
+		res.sightings = located(c.sightings, func(sha string) string { return a.paths[sha] })
+		if len(c.findings) > 0 {
+			if err := a.attribute(ctx, c.findings, c.hits, &res.Stats); err != nil {
+				return res, err
+			}
+			correlate(ctx, c.registry, c.findings, res.sightings, committers(logins, remote.Contributors))
+			c.bind(func(h hit) string { return h.object.SHA })
 		}
-	}
-	res.sightings = located(c.sightings, func(sha string) string { return paths[sha] })
-	if len(c.findings) > 0 {
-		if err := attribute(ctx, name, repo, roots, paths, remote.Rewrites, c.findings, c.hits, &res.Stats); err != nil {
-			return res, err
-		}
-		correlate(ctx, c.registry, c.findings, res.sightings, committers(logins, remote.Contributors))
-		c.bind(func(h hit) string { return h.object.SHA })
 	}
 	res.Findings = c.results(ctx, opts)
-	newUnlockIndex(res).link(res.Findings, name)
 	res.Stats.Duration = time.Since(start)
 	return res, nil
 }
@@ -466,12 +461,8 @@ func noreplyLogins(commit []byte) []string {
 }
 
 // attribute sets the location of every hit.
-func attribute(ctx context.Context, name string, repo *gitrepo.Repo, roots []string, paths map[string]string, rewrites []Rewrite, findings map[string]*Finding, hits map[string]map[hit]bool, stats *Stats) error {
-	a := &attributor{
-		name: name, repo: repo, orphanRoots: roots, rewrites: rewrites, paths: paths,
-		objects: map[string]attribution{}, refsOf: map[string][]string{}, rewriteOf: map[string]string{},
-	}
-	stats.Orphaned = len(roots)
+func (a *attributor) attribute(ctx context.Context, findings map[string]*Finding, hits map[string]map[hit]bool, stats *Stats) error {
+	stats.Orphaned = len(a.orphanRoots)
 	for value, locs := range hits {
 		f := findings[value]
 		for h := range locs {
@@ -506,6 +497,23 @@ type attributor struct {
 type attribution struct {
 	path   string
 	commit *gitrepo.Commit
+}
+
+// newAttributor finds the orphaned commits among commits and maps every
+// object to a path, through the refs first and the orphaned commits after.
+func newAttributor(ctx context.Context, name string, repo *gitrepo.Repo, commits []string, rewrites []Rewrite) (*attributor, error) {
+	roots, err := orphanRoots(ctx, repo, commits)
+	if err != nil {
+		return nil, err
+	}
+	paths, err := objectPaths(ctx, repo, roots)
+	if err != nil {
+		return nil, err
+	}
+	return &attributor{
+		name: name, repo: repo, orphanRoots: roots, rewrites: rewrites, paths: paths,
+		objects: map[string]attribution{}, refsOf: map[string][]string{}, rewriteOf: map[string]string{},
+	}, nil
 }
 
 // orphanRoots returns the commits among commits that no ref reaches.

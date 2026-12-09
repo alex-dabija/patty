@@ -113,9 +113,7 @@ func newUnlockIndex(results ...Result) unlockIndex {
 	return ix
 }
 
-// link sets the unlocks of each finding, the files of own first. It
-// replaces earlier unlocks, so Run can link again with every target's
-// sightings.
+// link sets the unlocks of each finding, the files of own first.
 func (ix unlockIndex) link(findings []Finding, own string) {
 	for i := range findings {
 		f := &findings[i]

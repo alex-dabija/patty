@@ -95,7 +95,7 @@ func TestRepoCorrelatesPrivateKeys(t *testing.T) {
 	registry := detect.NewRegistry(provider)
 
 	for _, workers := range []int{1, 3} {
-		res, err := Repo(ctx, "fixture", repo, Remote{Contributors: []string{"octocat", "hubot"}}, Options{Workers: workers, Providers: registry})
+		res, err := linked(Repo(ctx, "fixture", repo, Remote{Contributors: []string{"octocat", "hubot"}}, Options{Workers: workers, Providers: registry}))
 		must(t, err)
 		byKind := map[detect.Kind][]Finding{}
 		for _, fd := range res.Findings {

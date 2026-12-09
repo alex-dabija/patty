@@ -74,7 +74,6 @@ func Dir(ctx context.Context, name, root string, opts Options) (Result, error) {
 		c.bind(func(h fileHit) string { return h.path })
 	}
 	res.Findings = c.results(ctx, opts)
-	newUnlockIndex(res).link(res.Findings, name)
 	res.Stats.Duration = time.Since(start)
 	return res, nil
 }

@@ -164,6 +164,9 @@ type Finding struct {
 	Locations []Location `json:"locations"`
 	// Occurrences counts objects the token appears in, across all locations.
 	Occurrences int `json:"occurrences"`
+
+	// ids are the identifiers correlate found for the credential.
+	ids []string
 }
 
 // Unlock is one file a credential opens or that names it; see
@@ -235,6 +238,9 @@ type Result struct {
 	Err     error  `json:"-"`
 	Error   string `json:"error,omitempty"`
 	Skipped bool   `json:"skipped,omitempty"`
+
+	// sightings are kept so Run can link them with every target's findings.
+	sightings []sighting
 }
 
 type hit struct {
@@ -242,10 +248,11 @@ type hit struct {
 	line   int
 }
 
-// Repo scans every blob, commit and tag object of the repository and
+// scanRepo scans every blob, commit and tag object of the repository and
 // attributes findings. remote annotates commits fetched by SHA and names
-// the repository's contributors.
-func Repo(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, opts Options) (Result, error) {
+// the repository's contributors. The findings have no unlocks yet: Run
+// links them once every target is scanned.
+func scanRepo(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, opts Options) (Result, error) {
 	start := time.Now()
 	res := Result{Target: name}
 
@@ -306,13 +313,19 @@ func Repo(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, o
 	res.Stats.Scanned = len(shas)
 	res.Stats.Bytes = c.bytes
 
-	if len(c.findings) > 0 {
-		paths, err := attribute(ctx, name, repo, commits, remote.Rewrites, c.findings, c.hits, &res.Stats)
+	if len(c.findings) > 0 || len(c.sightings) > 0 {
+		a, err := newAttributor(ctx, name, repo, commits, remote.Rewrites)
 		if err != nil {
 			return res, err
 		}
-		correlate(ctx, name, c.registry, c.findings, c.sightings, paths, committers(logins, remote.Contributors))
-		c.bind(func(h hit) string { return h.object.SHA })
+		res.sightings = located(c.sightings, func(sha string) string { return a.paths[sha] })
+		if len(c.findings) > 0 {
+			if err := a.attribute(ctx, c.findings, c.hits, &res.Stats); err != nil {
+				return res, err
+			}
+			correlate(ctx, c.registry, c.findings, res.sightings, committers(logins, remote.Contributors))
+			c.bind(func(h hit) string { return h.object.SHA })
+		}
 	}
 	res.Findings = c.results(ctx, opts)
 	res.Stats.Duration = time.Since(start)
@@ -392,91 +405,6 @@ func rank(f Finding) int {
 		return 2
 	}
 	return 1
-}
-
-// correlate lists on every finding of a correlating provider the files of
-// this repository that name the credential: the sops files encrypted to an
-// identity's recipient, the authorized_keys that lists a key's public half,
-// the certificate a TLS key belongs to. Every version of a file counts
-// once; a blob no commit reaches has no path and is left out. A credential
-// that says nothing about its public half adopts what the files next to it
-// say; one whose public half a committer publishes on GitHub is attributed
-// to that login; and a provider that tells its kinds apart by such context
-// gets to reclassify the finding.
-func correlate(ctx context.Context, repo string, registry *detect.Registry, findings map[string]*Finding, sightings map[string][]detect.Sighting, paths map[string]string, logins []string) {
-	if len(sightings) == 0 && len(logins) == 0 {
-		return
-	}
-	type sightingAt struct {
-		path string
-		detect.Sighting
-	}
-	var (
-		pathsOf = map[string]map[string]string{} // identifier -> path -> detail
-		byDir   = map[string][]sightingAt{}      // directory -> sightings in it
-		matches = map[detect.CommitterCorrelator]map[string]string{}
-	)
-	for sha, seen := range sightings {
-		p := paths[sha]
-		if p == "" {
-			continue
-		}
-		for _, s := range seen {
-			if pathsOf[s.ID] == nil {
-				pathsOf[s.ID] = map[string]string{}
-			}
-			if pathsOf[s.ID][p] == "" {
-				pathsOf[s.ID][p] = s.Detail
-			}
-			byDir[path.Dir(p)] = append(byDir[path.Dir(p)], sightingAt{p, s})
-		}
-	}
-	for _, f := range findings {
-		provider := registry.Provider(f.Kind)
-		c, ok := provider.(detect.Correlator)
-		if !ok {
-			continue
-		}
-		tok := f.Detected()
-		ids := c.Identifiers(tok)
-		if near, ok := provider.(detect.ProximityCorrelator); ok {
-			for _, dir := range f.dirs() {
-				for _, s := range byDir[dir] {
-					ids = appendUnique(ids, near.Adjacent(f.Kind, s.Sighting)...)
-				}
-			}
-		}
-		var matched []string
-		if cc, ok := provider.(detect.CommitterCorrelator); ok && len(logins) > 0 {
-			if matches[cc] == nil {
-				matches[cc] = cc.Committers(ctx, logins)
-			}
-			for _, id := range ids {
-				if m := matches[cc][id]; m != "" {
-					matched = appendUnique(matched, id)
-					f.Attribution = joinAttribution(f.Attribution, m)
-				}
-			}
-		}
-		seen := map[string]bool{}
-		for _, id := range ids {
-			if len(pathsOf[id]) > 0 {
-				matched = appendUnique(matched, id)
-			}
-			for p, detail := range pathsOf[id] {
-				if !seen[p] {
-					seen[p] = true
-					f.Unlocks = append(f.Unlocks, Unlock{Repo: repo, Path: p, Detail: detail})
-				}
-			}
-		}
-		sort.Slice(f.Unlocks, func(i, j int) bool { return f.Unlocks[i].Path < f.Unlocks[j].Path })
-		if pc, ok := provider.(detect.PathClassifier); ok {
-			if kind := pc.Classify(tok, f.paths(), matched); kind != "" && kind != f.Kind && registry.Provider(kind) == provider {
-				f.Kind = kind
-			}
-		}
-	}
 }
 
 // paths lists the distinct paths a finding was found under, sorted.
@@ -582,26 +510,21 @@ func noreplyLogins(commit []byte) []string {
 	return out
 }
 
-// attribute resolves paths, introducing commits and refs for every hit. It
-// returns the path of every object it could map, for correlate.
-func attribute(ctx context.Context, name string, repo *gitrepo.Repo, commits []string, rewrites []Rewrite, findings map[string]*Finding, hits map[string]map[hit]bool, stats *Stats) (map[string]string, error) {
-	a, err := newAttributor(ctx, name, repo, commits, rewrites)
-	if err != nil {
-		return nil, err
-	}
+// attribute sets the location of every hit.
+func (a *attributor) attribute(ctx context.Context, findings map[string]*Finding, hits map[string]map[hit]bool, stats *Stats) error {
 	stats.Orphaned = len(a.orphanRoots)
 	for value, locs := range hits {
 		f := findings[value]
 		for h := range locs {
 			loc, err := a.locate(ctx, h)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			f.Locations = append(f.Locations, loc)
 		}
 		sortLocations(f.Locations)
 	}
-	return a.paths, nil
+	return nil
 }
 
 // attributor says where a hit sits in a repository: the path of its object,

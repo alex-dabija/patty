@@ -22,6 +22,7 @@ import (
 	"github.com/teemow/patty/internal/detect/sops"
 	"github.com/teemow/patty/internal/gitrepo"
 	"github.com/teemow/patty/internal/scan"
+	"github.com/teemow/patty/internal/source"
 )
 
 var registry = providers.Default()
@@ -360,13 +361,10 @@ func TestTextShowsWhatAnIdentityDecrypts(t *testing.T) {
 	}
 	git(t, dir, "add", ".")
 	git(t, dir, "commit", "-q", "-m", "add secrets")
-	repo, err := gitrepo.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := scan.Repo(context.Background(), "acme/infra", repo, scan.Remote{}, scan.Options{Providers: registry, Workers: 1, Verify: true})
-	if err != nil {
-		t.Fatal(err)
+	res := scan.Run(context.Background(), []source.Target{{Display: "acme/infra", Local: dir}},
+		scan.RunOptions{Options: scan.Options{Providers: registry, Workers: 1, Verify: true}}, nil)[0]
+	if res.Err != nil {
+		t.Fatal(res.Err)
 	}
 	var buf bytes.Buffer
 	Text(&buf, []scan.Result{res}, Options{Providers: registry})

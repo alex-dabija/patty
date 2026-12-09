@@ -49,7 +49,9 @@ const sizeSlack = 3
 // Run scans all targets and calls onResult as each completes, one call at
 // a time. Results are returned in target order. With Verify, a credential
 // several targets hold is verified once, and each of them reports the same
-// answer.
+// answer. What a credential unlocks is known only after the last target:
+// onResult sees findings without unlocks, and Run sets them afterwards on
+// those same findings, in every target's result.
 func Run(ctx context.Context, targets []source.Target, opts RunOptions, onResult func(Result)) []Result {
 	if opts.Verify {
 		opts.verdicts = newVerdicts()
@@ -84,6 +86,10 @@ func Run(ctx context.Context, targets []source.Target, opts RunOptions, onResult
 		}()
 	}
 	wg.Wait()
+	ix := newUnlockIndex(results...)
+	for _, r := range results {
+		ix.link(r.Findings, r.Target)
+	}
 	return results
 }
 
@@ -106,7 +112,7 @@ func runOne(ctx context.Context, t source.Target, opts RunOptions) Result {
 	}
 	if t.Dir != "" {
 		progress("scanning files")
-		res, err := Dir(ctx, t.Display, t.Dir, opts.Options)
+		res, err := scanDir(ctx, t.Display, t.Dir, opts.Options)
 		res.Err = err
 		return res
 	}
@@ -164,7 +170,7 @@ func mirrored(ctx context.Context, t source.Target, opts RunOptions, progress fu
 	res := finish(ctx, t.Display, repo, remote, scanOpts)
 	if talk && res.Err == nil {
 		progress("reading issues, pull requests and comments")
-		posts, err := Conversations(ctx, t.Display, func(fn func([]github.Post)) error {
+		posts, err := scanConversations(ctx, t.Display, func(fn func([]github.Post)) error {
 			return opts.GitHub.Conversations(ctx, t.Repo.Owner, t.Repo.Name, fn)
 		}, scanOpts)
 		if err != nil {
@@ -228,7 +234,7 @@ func withFiles(ctx context.Context, t source.Target, repo *gitrepo.Repo, opts Op
 		return res
 	}
 	progress("scanning working tree")
-	files, err := Dir(ctx, t.Display, t.Dir, scanOpts)
+	files, err := scanDir(ctx, t.Display, t.Dir, scanOpts)
 	if err != nil {
 		res.Err = err
 		return res
@@ -241,6 +247,7 @@ func withFiles(ctx context.Context, t source.Target, repo *gitrepo.Repo, opts Op
 // findings once when opts asks for it; the scans themselves must not have.
 func combine(ctx context.Context, res, more Result, opts Options) Result {
 	res.Findings = Merge([]Result{res, more})
+	res.sightings = append(res.sightings, more.sightings...)
 	res.Stats.add(more.Stats)
 	res.Notes = append(res.Notes, more.Notes...)
 	if opts.Verify {
@@ -251,7 +258,7 @@ func combine(ctx context.Context, res, more Result, opts Options) Result {
 }
 
 func finish(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, opts Options) Result {
-	res, err := Repo(ctx, name, repo, remote, opts)
+	res, err := scanRepo(ctx, name, repo, remote, opts)
 	if err != nil {
 		res.Err = err
 		return res

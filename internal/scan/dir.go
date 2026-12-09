@@ -15,15 +15,17 @@ type fileHit struct {
 	line int
 }
 
-// Dir scans every regular file below root as it is on disk, whether or not
-// the tree is a repository, so the files a repository scan never sees are
-// covered: an untracked .env, a credentials file copied into a project
-// folder. A single file as root is scanned on its own. Symbolic links are
-// not followed; .git directories, devices, sockets and pipes are left out;
-// files larger than opts.MaxObject are skipped and counted. .gitignore is
-// deliberately not honoured, since ignored files are where credentials
-// hide. A finding's path is relative to root and it has no commit.
-func Dir(ctx context.Context, name, root string, opts Options) (Result, error) {
+// scanDir scans every regular file below root as it is on disk, whether
+// or not the tree is a repository, so the files a repository scan never
+// sees are covered: an untracked .env, a credentials file copied into a
+// project folder. A single file as root is scanned on its own. Symbolic
+// links are not followed; .git directories, devices, sockets and pipes are
+// left out; files larger than opts.MaxObject are skipped and counted.
+// .gitignore is deliberately not honoured, since ignored files are where
+// credentials hide. A finding's path is relative to root and it has no
+// commit. The findings have no unlocks yet: Run links them once every
+// target is scanned.
+func scanDir(ctx context.Context, name, root string, opts Options) (Result, error) {
 	start := time.Now()
 	res := Result{Target: name, Files: true}
 	base, paths, unreadable, err := walk(root, opts.MaxObject, &res.Stats)
@@ -61,11 +63,8 @@ func Dir(ctx context.Context, name, root string, opts Options) (Result, error) {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d files could not be read", unreadable))
 	}
 
+	res.sightings = located(c.sightings, func(p string) string { return p })
 	if len(c.findings) > 0 {
-		filePaths := map[string]string{}
-		for p := range c.sightings {
-			filePaths[p] = p
-		}
 		for value, locs := range c.hits {
 			f := c.findings[value]
 			for h := range locs {
@@ -73,7 +72,7 @@ func Dir(ctx context.Context, name, root string, opts Options) (Result, error) {
 			}
 			sortLocations(f.Locations)
 		}
-		correlate(ctx, name, c.registry, c.findings, c.sightings, filePaths, nil)
+		correlate(ctx, c.registry, c.findings, res.sightings, nil)
 		c.bind(func(h fileHit) string { return h.path })
 	}
 	res.Findings = c.results(ctx, opts)

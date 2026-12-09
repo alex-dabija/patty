@@ -170,7 +170,7 @@ func mirrored(ctx context.Context, t source.Target, opts RunOptions, progress fu
 	res := finish(ctx, t.Display, repo, remote, scanOpts)
 	if talk && res.Err == nil {
 		progress("reading issues, pull requests and comments")
-		posts, err := Conversations(ctx, t.Display, func(fn func([]github.Post)) error {
+		posts, err := scanConversations(ctx, t.Display, func(fn func([]github.Post)) error {
 			return opts.GitHub.Conversations(ctx, t.Repo.Owner, t.Repo.Name, fn)
 		}, scanOpts)
 		if err != nil {

@@ -26,15 +26,16 @@ type postPart struct {
 	title bool
 }
 
-// Conversations scans the posts of a repository's conversations as read
+// scanConversations scans the posts of a repository's conversations as read
 // hands them over, a page at a time: what every issue, pull request, review
 // and comment says now, every earlier version its edit history keeps, and
 // every title an issue or pull request had before. A token is located in
 // the post, and when it is no longer in what the post says now, by the edit
 // or rename that took it out: either leaves the token where everyone who
 // can read the post can still see it. What read could not read is noted in
-// the result; only a cancelled ctx is an error.
-func Conversations(ctx context.Context, name string, read func(fn func([]github.Post)) error, opts Options) (Result, error) {
+// the result; only a cancelled ctx is an error. The findings have no
+// unlocks yet: Run links them once every target is scanned.
+func scanConversations(ctx context.Context, name string, read func(fn func([]github.Post)) error, opts Options) (Result, error) {
 	start := time.Now()
 	res := Result{Target: name}
 	s := postScan{c: newCollector[postHit](opts), held: map[string]github.Post{}}
@@ -68,6 +69,7 @@ func Conversations(ctx context.Context, name string, read func(fn func([]github.
 		}
 		sortPostLocations(f.Locations)
 	}
+	identify(s.c.registry, s.c.findings)
 	s.c.bind(func(h postHit) string { return h.url })
 	res.Findings = s.c.results(ctx, opts)
 	res.Stats.Duration = time.Since(start)

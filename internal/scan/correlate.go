@@ -48,14 +48,13 @@ func correlate(ctx context.Context, registry *detect.Registry, findings map[stri
 		named[s.ID] = true
 		byDir[path.Dir(s.path)] = append(byDir[path.Dir(s.path)], s)
 	}
+	identify(registry, findings)
 	for _, f := range findings {
 		provider := registry.Provider(f.Kind)
-		c, ok := provider.(detect.Correlator)
-		if !ok {
+		if _, ok := provider.(detect.Correlator); !ok {
 			continue
 		}
 		tok := f.Detected()
-		f.ids = c.Identifiers(tok)
 		if near, ok := provider.(detect.ProximityCorrelator); ok {
 			for _, dir := range f.dirs() {
 				for _, s := range byDir[dir] {
@@ -84,6 +83,17 @@ func correlate(ctx context.Context, registry *detect.Registry, findings map[stri
 			if kind := pc.Classify(tok, f.paths(), matched); kind != "" && kind != f.Kind && registry.Provider(kind) == provider {
 				f.Kind = kind
 			}
+		}
+	}
+}
+
+// identify sets the identifiers a correlating provider knows each
+// finding's credential by, which is all Run needs to link it with the
+// files of every target that name it, wherever the credential was found.
+func identify(registry *detect.Registry, findings map[string]*Finding) {
+	for _, f := range findings {
+		if c, ok := registry.Provider(f.Kind).(detect.Correlator); ok {
+			f.ids = c.Identifiers(f.Detected())
 		}
 	}
 }

@@ -3,12 +3,14 @@ package scan
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/teemow/patty/internal/detect"
 	detectgithub "github.com/teemow/patty/internal/detect/github"
+	"github.com/teemow/patty/internal/detect/sops"
 	"github.com/teemow/patty/internal/github"
 	"github.com/teemow/patty/internal/gitrepo"
 )
@@ -52,7 +54,7 @@ func TestConversationsLocatesTokensInPostsAndTheirHistory(t *testing.T) {
 	}
 	failed := errors.Join(errors.New("reading review comments: 403 Resource not accessible"), errors.New("reading edit histories: GraphQL: no"))
 
-	res, err := Conversations(context.Background(), "acme/app", posts([][]github.Post{{issue, comment}, {review}}, failed), Options{Providers: defaultProviders})
+	res, err := scanConversations(context.Background(), "acme/app", posts([][]github.Post{{issue, comment}, {review}}, failed), Options{Providers: defaultProviders})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +112,7 @@ func TestConversationsLocatesTokensInTitles(t *testing.T) {
 		Title: "leaked " + titled + " again", Titles: []github.Version{{Text: "leaked " + titled, ReplacedAt: day(4), ReplacedBy: "jane"}},
 	}
 
-	res, err := Conversations(context.Background(), "acme/app", posts([][]github.Post{{pr, issue}}, nil), Options{Providers: defaultProviders})
+	res, err := scanConversations(context.Background(), "acme/app", posts([][]github.Post{{pr, issue}}, nil), Options{Providers: defaultProviders})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +147,7 @@ func TestConversationsLocatesTokensInTitles(t *testing.T) {
 func TestConversationsStopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := Conversations(ctx, "acme/app", posts(nil, ctx.Err()), Options{Providers: defaultProviders})
+	_, err := scanConversations(ctx, "acme/app", posts(nil, ctx.Err()), Options{Providers: defaultProviders})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)
 	}
@@ -197,5 +199,30 @@ func TestConversationsNeedAToken(t *testing.T) {
 		if got := tc.opts.conversations(); got != tc.want {
 			t.Errorf("%+v: conversations() = %v, want %v", tc.opts, got, tc.want)
 		}
+	}
+}
+
+// A key pasted only into an issue is matched with the sops files of the
+// repository once mirrored combines the two scans and Run links them.
+func TestConversationKeysAreMatchedWithFiles(t *testing.T) {
+	ctx := context.Background()
+	id := newIdentity(t)
+	dir := repoWith(t, map[string]string{"app.sops.yaml": sopsFileFor(id.Recipient().String())})
+	repo, err := gitrepo.Open(ctx, dir)
+	must(t, err)
+	opts := Options{Providers: defaultProviders, Workers: 1}
+	history := finish(ctx, "acme/app", repo, Remote{}, opts)
+	must(t, history.Err)
+	issue := github.Post{
+		Kind: github.PostIssue, Number: 3, URL: "https://github.com/acme/app/issues/3", Author: "jane",
+		Created: time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC), Title: "decrypt fails", Text: "SOPS_AGE_KEY=" + id.String(),
+	}
+	talk, err := scanConversations(ctx, "acme/app", posts([][]github.Post{{issue}}, nil), opts)
+	must(t, err)
+
+	res, _ := linked(combine(ctx, history, talk, opts), nil)
+	got := findingOfKind(t, res, sops.KindAge).Unlocks
+	if want := []Unlock{{Repo: "acme/app", Path: "app.sops.yaml"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("unlocks %+v, want %+v", got, want)
 	}
 }

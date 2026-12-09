@@ -57,7 +57,7 @@ func TestObserveIgnoresOtherContent(t *testing.T) {
 
 func TestObserveChecksRecipientsAndBoundaries(t *testing.T) {
 	r := identity(t).Recipient().String()
-	bad := corruptIn(r, bech32Lower)
+	bad := r[:len(r)-1] + map[bool]string{true: "p", false: "q"}[r[len(r)-1] == 'q']
 	content := "creation_rules:\n- age: " + bad + "\n- age: x" + r + "\n- age: " + r + "z\n- pgp: " + strings.Repeat("A", 39) + "\n- pgp: " + strings.Repeat("B", 41) + "\n- pgp: X" + strings.Repeat("C", 40) + "\n"
 	if got := New().Observe([]byte(content)); got != nil {
 		t.Fatalf("lookalikes must not count as recipients, got %v", got)
@@ -83,7 +83,7 @@ func TestObserveHybridRecipients(t *testing.T) {
 	if got := New().Observe([]byte(yaml)); !reflect.DeepEqual(got, detect.Sightings([]string{r})) {
 		t.Fatalf("Observe(yaml) = %.80v", got)
 	}
-	bad := r[:len(r)-1] + map[bool]string{true: "p", false: "q"}[r[len(r)-1] == 'q']
+	bad := corruptIn(r, bech32Lower)
 	lookalikes := "creation_rules:\n- age: " + bad + "\n- age: " + r[:len(r)-1] + "\n- age: " + r + "z\n- age: x" + r + "\n"
 	if got := New().Observe([]byte(lookalikes)); got != nil {
 		t.Fatalf("lookalikes must not count as recipients, got %.80v", got)

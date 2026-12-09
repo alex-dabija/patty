@@ -130,6 +130,10 @@ type Finding struct {
 	Locations []Location `json:"locations"`
 	// Occurrences counts objects the token appears in, across all locations.
 	Occurrences int `json:"occurrences"`
+
+	// ids are the identifiers correlate matched the credential under, its
+	// own and the ones it adopted from its directory, for correlateAcross.
+	ids []string
 }
 
 // Unlock is one file a credential opens or that names it; see
@@ -186,6 +190,17 @@ type Result struct {
 	Err     error  `json:"-"`
 	Error   string `json:"error,omitempty"`
 	Skipped bool   `json:"skipped,omitempty"`
+
+	// sightings are the identifiers the correlating providers saw in the
+	// target, with the files that name them, kept so that Run can match
+	// them against the credentials of every other target.
+	sightings []sighting
+}
+
+// sighting is one identifier a correlating provider saw, and the file of
+// a target that names it.
+type sighting struct {
+	id, path, detail string
 }
 
 type hit struct {
@@ -257,14 +272,26 @@ func Repo(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, o
 	res.Stats.Scanned = len(shas)
 	res.Stats.Bytes = c.bytes
 
-	if len(c.findings) > 0 {
-		paths, err := attribute(ctx, name, repo, commits, remote.Rewrites, c.findings, c.hits, &res.Stats)
-		if err != nil {
+	var paths map[string]string
+	switch {
+	case len(c.findings) > 0:
+		if paths, err = attribute(ctx, name, repo, commits, remote.Rewrites, c.findings, c.hits, &res.Stats); err != nil {
 			return res, err
 		}
 		correlate(ctx, name, c.registry, c.findings, c.sightings, paths, committers(logins, remote.Contributors))
 		c.bind(func(h hit) string { return h.object.SHA })
+	case len(c.sightings) > 0:
+		// No credential here, but the files may open one found in another
+		// target of the run.
+		roots, err := orphanRoots(ctx, repo, commits)
+		if err != nil {
+			return res, err
+		}
+		if paths, err = objectPaths(ctx, repo, roots); err != nil {
+			return res, err
+		}
 	}
+	res.sightings = located(c.sightings, paths)
 	res.Findings = c.results(ctx, opts)
 	res.Stats.Duration = time.Since(start)
 	return res, nil
@@ -397,6 +424,7 @@ func correlate(ctx context.Context, repo string, registry *detect.Registry, find
 				}
 			}
 		}
+		f.ids = ids
 		var matched []string
 		if cc, ok := provider.(detect.CommitterCorrelator); ok && len(logins) > 0 {
 			if matches[cc] == nil {
@@ -428,6 +456,38 @@ func correlate(ctx context.Context, repo string, registry *detect.Registry, find
 			}
 		}
 	}
+}
+
+// located pairs every identifier in sightings with the path of the content
+// it was seen in, each identifier and path once, the first detail kept, in
+// a stable order. Content without a path is left out, as in correlate.
+func located(sightings map[string][]detect.Sighting, paths map[string]string) []sighting {
+	var out []sighting
+	at := map[[2]string]int{} // identifier and path -> index in out
+	for key, ss := range sightings {
+		p := paths[key]
+		if p == "" {
+			continue
+		}
+		for _, s := range ss {
+			k := [2]string{s.ID, p}
+			if i, ok := at[k]; ok {
+				if out[i].detail == "" {
+					out[i].detail = s.Detail
+				}
+				continue
+			}
+			at[k] = len(out)
+			out = append(out, sighting{id: s.ID, path: p, detail: s.Detail})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].path != out[j].path {
+			return out[i].path < out[j].path
+		}
+		return out[i].id < out[j].id
+	})
+	return out
 }
 
 // paths lists the distinct paths a finding was found under, sorted.

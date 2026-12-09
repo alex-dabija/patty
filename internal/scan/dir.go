@@ -61,11 +61,12 @@ func Dir(ctx context.Context, name, root string, opts Options) (Result, error) {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d files could not be read", unreadable))
 	}
 
+	filePaths := map[string]string{}
+	for p := range c.sightings {
+		filePaths[p] = p
+	}
+	res.sightings = located(c.sightings, filePaths)
 	if len(c.findings) > 0 {
-		filePaths := map[string]string{}
-		for p := range c.sightings {
-			filePaths[p] = p
-		}
 		for value, locs := range c.hits {
 			f := c.findings[value]
 			for h := range locs {

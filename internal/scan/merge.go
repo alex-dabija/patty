@@ -13,13 +13,15 @@ func Merge(results []Result) []Finding {
 				cp := f
 				cp.Locations = nil
 				cp.Unlocks = nil
+				cp.ids = nil
 				cp.Occurrences = 0
 				byFP[f.Fingerprint] = &cp
 				m = &cp
 				order = append(order, f.Fingerprint)
 			}
 			m.Locations = append(m.Locations, f.Locations...)
-			m.Unlocks = append(m.Unlocks, f.Unlocks...)
+			m.Unlocks = addUnlocks(m.Unlocks, f.Unlocks...)
+			m.ids = appendUnique(m.ids, f.ids...)
 			m.Occurrences += f.Occurrences
 			m.complete(f.Secret, f.Attribution)
 			m.Canary = m.Canary || f.Canary

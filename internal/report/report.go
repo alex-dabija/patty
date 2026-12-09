@@ -134,7 +134,7 @@ func Text(w io.Writer, results []scan.Result, o Options) {
 		}
 		p.f("\n%s %-10s %-24s %s  %s", o.paint(color, "●"), o.paint(color, state), f.Kind, o.paint(bold, value), o.paint(dim, "fp "+f.Fingerprint))
 		if f.Attribution != "" {
-			p.f("  %s", o.paint(dim, f.Attribution))
+			p.f("  %s", o.paint(dim, elideLongWords(f.Attribution)))
 		}
 		if v := f.Verification; v != nil {
 			for _, part := range []string{v.Detail, issuedTo(*v), expires(*v)} {
@@ -527,6 +527,22 @@ func day(date string) string {
 		return date[:10]
 	}
 	return date
+}
+
+// longWord is the length past which a word of an attribution is shown by
+// its start and end: the recipient of a post-quantum age key is almost two
+// thousand characters long. The JSON report keeps every word whole.
+const longWord = 64
+
+// elideLongWords shortens every word of s longer than longWord.
+func elideLongWords(s string) string {
+	words := strings.Split(s, " ")
+	for i, w := range words {
+		if len(w) > longWord {
+			words[i] = detect.Elide(w, longWord*5/8, longWord*3/8)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 func truncate(s string, n int) string {

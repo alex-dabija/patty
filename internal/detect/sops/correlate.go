@@ -4,18 +4,10 @@ import (
 	"bytes"
 	"strings"
 
-	"filippo.io/age"
-
 	"github.com/teemow/patty/internal/detect"
 )
 
 const (
-	recipientPrefix  = "age1"
-	recipientBodyLen = 58
-	// hybridRecipientPrefix starts a post-quantum recipient; its body is
-	// the Bech32 encoding of a 1,216-byte public key and checksum.
-	hybridRecipientPrefix  = "age1pq1"
-	hybridRecipientBodyLen = 1952
 	// bech32Lower is the alphabet of a recipient, which age writes in lower case.
 	bech32Lower = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 	// fingerprintLen is the hex length of a version 4 PGP fingerprint, the
@@ -62,22 +54,19 @@ func sopsMaterial(content []byte) bool {
 }
 
 // recipients appends every age1… public key in content whose checksum
-// holds, classic and post-quantum.
+// holds, of every age format.
 func recipients(ids []string, content []byte) []string {
-	ids = scanRecipients(ids, content, recipientPrefix, recipientBodyLen, func(s string) error {
-		_, err := age.ParseX25519Recipient(s)
-		return err
-	})
-	return scanRecipients(ids, content, hybridRecipientPrefix, hybridRecipientBodyLen, func(s string) error {
-		_, err := age.ParseHybridRecipient(s)
-		return err
-	})
+	for _, f := range ageFormats {
+		ids = f.recipients(ids, content)
+	}
+	return ids
 }
 
-// scanRecipients appends every run of prefix and bodyLen lower-case Bech32
-// characters that stands on its own and that parse accepts.
-func scanRecipients(ids []string, content []byte, prefix string, bodyLen int, parse func(string) error) []string {
-	needle := []byte(prefix)
+// recipients appends every recipient of this format in content: a run of
+// the prefix and the body length in lower-case Bech32 that stands on its
+// own and whose checksum holds.
+func (f ageFormat) recipients(ids []string, content []byte) []string {
+	needle := []byte(f.recipientPrefix)
 	for idx := 0; ; {
 		i := bytes.Index(content[idx:], needle)
 		if i < 0 {
@@ -85,14 +74,14 @@ func scanRecipients(ids []string, content []byte, prefix string, bodyLen int, pa
 		}
 		start := idx + i
 		idx = start + len(needle)
-		end := start + len(prefix) + bodyLen
+		end := start + len(f.recipientPrefix) + f.recipientBodyLen
 		if end > len(content) || (start > 0 && detect.IsAlnum(content[start-1])) || detect.AlnumAt(content, end) {
 			continue
 		}
-		if !detect.All(content[start+len(prefix):end], isBech32Lower) {
+		if !detect.All(content[start+len(f.recipientPrefix):end], isBech32Lower) {
 			continue
 		}
-		if parse(string(content[start:end])) == nil {
+		if f.parseRecipient(string(content[start:end])) == nil {
 			ids = appendUnique(ids, string(content[start:end]))
 		}
 	}

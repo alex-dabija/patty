@@ -24,9 +24,12 @@ func identity(t *testing.T) *age.X25519Identity {
 
 // corrupt replaces the last character of an identity with another one of
 // the alphabet, which breaks the Bech32 checksum.
-func corrupt(s string) string {
+func corrupt(s string) string { return corruptIn(s, bech32Upper) }
+
+// corruptIn replaces the last character of s with another one of alphabet.
+func corruptIn(s, alphabet string) string {
 	last := s[len(s)-1]
-	for _, c := range bech32Upper {
+	for _, c := range alphabet {
 		if byte(c) != last {
 			return s[:len(s)-1] + string(c)
 		}
@@ -37,7 +40,7 @@ func corrupt(s string) string {
 func TestFindAgeIdentity(t *testing.T) {
 	id := identity(t)
 	secret := id.String()
-	if len(secret) != ageLen || !strings.HasPrefix(secret, agePrefix) {
+	if len(secret) != len(classicAge.identityPrefix)+ageBodyLen || !strings.HasPrefix(secret, classicAge.identityPrefix) {
 		t.Fatalf("age changed its identity format: %d characters", len(secret))
 	}
 	content := []byte("# created: 2026-01-01T00:00:00Z\n# public key: " + id.Recipient().String() + "\n" + secret + "\n")
@@ -75,7 +78,7 @@ func TestFindAgeRejectsWrongShape(t *testing.T) {
 		"leading alnum":   "X" + secret,
 		"lower case":      strings.ToLower(secret),
 		"non-bech32 body": secret[:20] + "B" + secret[21:], // B is not in the alphabet
-		"prefix only":     agePrefix,
+		"prefix only":     classicAge.identityPrefix,
 		"recipient only":  identity(t).Recipient().String(),
 		"empty":           "",
 	}
@@ -107,7 +110,7 @@ func hybridIdentity(t *testing.T) *age.HybridIdentity {
 func TestFindHybridAgeIdentity(t *testing.T) {
 	id := hybridIdentity(t)
 	secret, recipient := id.String(), id.Recipient().String()
-	if len(secret) != len(hybridPrefix)+ageBodyLen || !strings.HasPrefix(secret, hybridPrefix) {
+	if len(secret) != len(hybridAge.identityPrefix)+ageBodyLen || !strings.HasPrefix(secret, hybridAge.identityPrefix) {
 		t.Fatalf("age changed its post-quantum identity format: %d characters", len(secret))
 	}
 	content := []byte("# created: 2026-01-01T00:00:00Z\n# public key: " + recipient + "\n" + secret + "\n")
@@ -119,8 +122,8 @@ func TestFindHybridAgeIdentity(t *testing.T) {
 	if tok.Kind != KindAge || tok.Value != secret || !tok.ChecksumVerified || tok.Offset != strings.Index(string(content), secret) {
 		t.Fatalf("unexpected token %+v", tok)
 	}
-	if !strings.HasPrefix(tok.Attribution, "recipient "+recipient[:20]) || !strings.HasSuffix(tok.Attribution, recipient[len(recipient)-10:]+" (post-quantum)") || len(tok.Attribution) > 120 {
-		t.Fatalf("attribution must name the recipient briefly, got %q", tok.Attribution)
+	if tok.Attribution != "recipient "+recipient+" (post-quantum)" {
+		t.Fatalf("attribution must name the whole recipient, got %.80q", tok.Attribution)
 	}
 	if r, ok := Recipient(secret); !ok || r != recipient {
 		t.Fatalf("Recipient = %.40q…, %v", r, ok)
@@ -134,9 +137,9 @@ func TestFindHybridAgeRejectsBadChecksumAndShape(t *testing.T) {
 		"truncated":      secret[:len(secret)-1],
 		"trailing alnum": secret + "Q",
 		"lower case":     strings.ToLower(secret),
-		"prefix only":    hybridPrefix,
+		"prefix only":    hybridAge.identityPrefix,
 		// A classic body behind the post-quantum prefix fails the checksum.
-		"classic body": hybridPrefix + identity(t).String()[len(agePrefix):],
+		"classic body": hybridAge.identityPrefix + identity(t).String()[len(classicAge.identityPrefix):],
 	}
 	for name, c := range cases {
 		if got := find([]byte(c)); len(got) != 0 {

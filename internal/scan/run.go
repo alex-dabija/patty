@@ -45,8 +45,9 @@ const sizeSlack = 3
 // Run scans all targets and calls onResult as each completes, one call at
 // a time. Results are returned in target order. With Verify, a credential
 // several targets hold is verified once, and each of them reports the same
-// answer. The returned results also list the files of other targets that
-// name a credential, which onResult does not see.
+// answer. What a credential unlocks is known only after the last target:
+// onResult sees findings without unlocks, and Run sets them afterwards on
+// those same findings, in every target's result.
 func Run(ctx context.Context, targets []source.Target, opts RunOptions, onResult func(Result)) []Result {
 	if opts.Verify {
 		opts.verdicts = newVerdicts()
@@ -107,7 +108,7 @@ func runOne(ctx context.Context, t source.Target, opts RunOptions) Result {
 	}
 	if t.Dir != "" {
 		progress("scanning files")
-		res, err := Dir(ctx, t.Display, t.Dir, opts.Options)
+		res, err := scanDir(ctx, t.Display, t.Dir, opts.Options)
 		res.Err = err
 		return res
 	}
@@ -198,7 +199,7 @@ func withFiles(ctx context.Context, t source.Target, repo *gitrepo.Repo, opts Op
 		return res
 	}
 	progress("scanning working tree")
-	files, err := Dir(ctx, t.Display, t.Dir, opts)
+	files, err := scanDir(ctx, t.Display, t.Dir, opts)
 	if err != nil {
 		res.Err = err
 		return res
@@ -219,7 +220,7 @@ func withFiles(ctx context.Context, t source.Target, repo *gitrepo.Repo, opts Op
 }
 
 func finish(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, opts Options) Result {
-	res, err := Repo(ctx, name, repo, remote, opts)
+	res, err := scanRepo(ctx, name, repo, remote, opts)
 	if err != nil {
 		res.Err = err
 		return res

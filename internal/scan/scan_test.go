@@ -95,7 +95,7 @@ func TestRepoFindsOrphanedFileAndMessageTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	rewrites := []Rewrite{{SHA: orphanCommit, Description: "force-pushed away from main on 2026-09-10"}}
-	res, err := Repo(ctx, "fixture", repo, Remote{Rewrites: rewrites}, Options{Providers: defaultProviders, Workers: 2, MaxObject: 2048})
+	res, err := scanRepo(ctx, "fixture", repo, Remote{Rewrites: rewrites}, Options{Providers: defaultProviders, Workers: 2, MaxObject: 2048})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestRepoFindsOrphanedFileAndMessageTokens(t *testing.T) {
 	}
 
 	// Ignoring by fingerprint drops the finding entirely.
-	res, err = Repo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders, Workers: 1, Ignore: map[string]bool{kept.Fingerprint: true}})
+	res, err = scanRepo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders, Workers: 1, Ignore: map[string]bool{kept.Fingerprint: true}})
 	if err != nil || len(res.Findings) != 4 { // no size limit: the large object's token appears, the ignored one disappears
 		t.Fatalf("ignore: %d findings, %v", len(res.Findings), err)
 	}
@@ -172,7 +172,7 @@ func TestRepoCompletesKeyPairAcrossObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, workers := range []int{1, 4} {
-		res, err := Repo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders, Workers: workers})
+		res, err := scanRepo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders, Workers: workers})
 		if err != nil || len(res.Findings) != 1 {
 			t.Fatalf("workers=%d: %d findings, %v", workers, len(res.Findings), err)
 		}
@@ -199,7 +199,7 @@ func TestRepoReportsOneLoginPerRegistryHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := Repo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders})
+	res, err := scanRepo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders})
 	if err != nil || len(res.Findings) != 2 {
 		t.Fatalf("%d findings, %v: %+v", len(res.Findings), err, res.Findings)
 	}
@@ -229,7 +229,7 @@ func TestRepoRequiresProviders(t *testing.T) {
 			t.Fatal("a nil registry is a programming error and must panic")
 		}
 	}()
-	_, _ = Repo(context.Background(), "fixture", repo, Remote{}, Options{Workers: 1})
+	_, _ = scanRepo(context.Background(), "fixture", repo, Remote{}, Options{Workers: 1})
 }
 
 func TestRunLocalTargetAndSummary(t *testing.T) {
@@ -322,7 +322,7 @@ func TestRepoCorrelatesIdentitiesWithSopsRecipients(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, workers := range []int{1, 4} {
-		res, err := linked(Repo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders, Workers: workers, Verify: true}))
+		res, err := linked(scanRepo(ctx, "fixture", repo, Remote{}, Options{Providers: defaultProviders, Workers: workers, Verify: true}))
 		if err != nil || len(res.Findings) != 1 {
 			t.Fatalf("workers=%d: %d findings, %v", workers, len(res.Findings), err)
 		}

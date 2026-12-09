@@ -62,8 +62,8 @@ func runLocal(t *testing.T, targets ...source.Target) []Result {
 }
 
 // linked lists the files of r itself on r's findings, as Run does with
-// the files of every target, for tests that scan one target with Repo or
-// Dir.
+// the files of every target, for tests that scan one target with scanRepo
+// or scanDir.
 func linked(r Result, err error) (Result, error) {
 	newUnlockIndex(r).link(r.Findings, r.Target)
 	return r, err
@@ -195,5 +195,22 @@ func TestLocatedNamesEachIdentifierAndPathOnce(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("located %+v, want %+v", got, want)
+	}
+}
+
+func TestAddUnlocksListsEachFileOnceAndKeepsADetail(t *testing.T) {
+	got := addUnlocks(
+		[]Unlock{{Repo: "a", Path: "authorized_keys"}, {Repo: "a", Path: "tls/server.crt", Detail: "certificate"}},
+		Unlock{Repo: "a", Path: "authorized_keys", Detail: "deploy@ci"},
+		Unlock{Repo: "a", Path: "tls/server.crt", Detail: "later"},
+		Unlock{Repo: "b", Path: "authorized_keys"},
+	)
+	want := []Unlock{
+		{Repo: "a", Path: "authorized_keys", Detail: "deploy@ci"},
+		{Repo: "a", Path: "tls/server.crt", Detail: "certificate"},
+		{Repo: "b", Path: "authorized_keys"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unlocks %+v, want %+v", got, want)
 	}
 }

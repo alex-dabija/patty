@@ -52,7 +52,7 @@ func tree(t *testing.T) string {
 func TestDirWalksFilesAndSkipsWhatItMust(t *testing.T) {
 	ctx := context.Background()
 	root := tree(t)
-	res, err := Dir(ctx, "downloads", root, Options{Providers: defaultProviders, Workers: 2, MaxObject: 2048})
+	res, err := scanDir(ctx, "downloads", root, Options{Providers: defaultProviders, Workers: 2, MaxObject: 2048})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,11 +73,11 @@ func TestDirWalksFilesAndSkipsWhatItMust(t *testing.T) {
 	}
 
 	// Without a size limit the large file is scanned too; ignoring by kind drops everything.
-	res, err = Dir(ctx, "downloads", root, Options{Providers: defaultProviders, Workers: 1})
+	res, err = scanDir(ctx, "downloads", root, Options{Providers: defaultProviders, Workers: 1})
 	if err != nil || len(res.Findings) != 2 || res.Stats.Skipped != 0 {
 		t.Fatalf("no limit: %d findings, %v", len(res.Findings), err)
 	}
-	res, err = Dir(ctx, "downloads", root, Options{Providers: defaultProviders, Ignore: map[string]bool{string(github.KindPAT): true}})
+	res, err = scanDir(ctx, "downloads", root, Options{Providers: defaultProviders, Ignore: map[string]bool{string(github.KindPAT): true}})
 	if err != nil || len(res.Findings) != 0 {
 		t.Fatalf("ignored kind: %+v, %v", res.Findings, err)
 	}
@@ -89,7 +89,7 @@ func TestDirWalksFilesAndSkipsWhatItMust(t *testing.T) {
 func TestDirScansASingleFile(t *testing.T) {
 	root := tree(t)
 	file := filepath.Join(root, "config", "env", ".env")
-	res, err := Dir(context.Background(), file, file, Options{Providers: defaultProviders})
+	res, err := scanDir(context.Background(), file, file, Options{Providers: defaultProviders})
 	if err != nil || len(res.Findings) != 1 || res.Stats.Objects != 1 {
 		t.Fatalf("%+v, %v", res, err)
 	}
@@ -100,7 +100,7 @@ func TestDirScansASingleFile(t *testing.T) {
 
 func TestDirCorrelatesIdentitiesWithSopsRecipients(t *testing.T) {
 	dir, id := sopsFixture(t)
-	res, err := linked(Dir(context.Background(), "fixture", dir, Options{Providers: defaultProviders, Workers: 4, Verify: true}))
+	res, err := linked(scanDir(context.Background(), "fixture", dir, Options{Providers: defaultProviders, Workers: 4, Verify: true}))
 	if err != nil || len(res.Findings) != 1 {
 		t.Fatalf("%d findings, %v", len(res.Findings), err)
 	}

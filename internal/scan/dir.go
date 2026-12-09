@@ -15,15 +15,17 @@ type fileHit struct {
 	line int
 }
 
-// Dir scans every regular file below root as it is on disk, whether or not
-// the tree is a repository, so the files a repository scan never sees are
-// covered: an untracked .env, a credentials file copied into a project
-// folder. A single file as root is scanned on its own. Symbolic links are
-// not followed; .git directories, devices, sockets and pipes are left out;
-// files larger than opts.MaxObject are skipped and counted. .gitignore is
-// deliberately not honoured, since ignored files are where credentials
-// hide. A finding's path is relative to root and it has no commit.
-func Dir(ctx context.Context, name, root string, opts Options) (Result, error) {
+// scanDir scans every regular file below root as it is on disk, whether
+// or not the tree is a repository, so the files a repository scan never
+// sees are covered: an untracked .env, a credentials file copied into a
+// project folder. A single file as root is scanned on its own. Symbolic
+// links are not followed; .git directories, devices, sockets and pipes are
+// left out; files larger than opts.MaxObject are skipped and counted.
+// .gitignore is deliberately not honoured, since ignored files are where
+// credentials hide. A finding's path is relative to root and it has no
+// commit. The findings have no unlocks yet: Run links them once every
+// target is scanned.
+func scanDir(ctx context.Context, name, root string, opts Options) (Result, error) {
 	start := time.Now()
 	res := Result{Target: name, Files: true}
 	base, paths, unreadable, err := walk(root, opts.MaxObject, &res.Stats)

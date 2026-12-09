@@ -1,8 +1,10 @@
 package scan
 
 import (
+	"cmp"
 	"context"
 	"path"
+	"slices"
 	"sort"
 
 	"github.com/teemow/patty/internal/detect"
@@ -15,35 +17,21 @@ type sighting struct {
 }
 
 // located gives each sighting the path of its content, once per identifier
-// and path. Content without a path, such as a blob no commit reaches, is
-// dropped.
+// and path, with a detail when any version of the file has one. Content
+// without a path, such as a blob no commit reaches, is dropped.
 func located(sightings map[string][]detect.Sighting, pathOf func(key string) string) []sighting {
 	var out []sighting
-	at := map[[2]string]int{} // identifier and path -> index in out
 	for key, ss := range sightings {
-		p := pathOf(key)
-		if p == "" {
-			continue
-		}
-		for _, s := range ss {
-			k := [2]string{s.ID, p}
-			if i, ok := at[k]; ok {
-				if out[i].Detail == "" {
-					out[i].Detail = s.Detail
-				}
-				continue
+		if p := pathOf(key); p != "" {
+			for _, s := range ss {
+				out = append(out, sighting{p, s})
 			}
-			at[k] = len(out)
-			out = append(out, sighting{p, s})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].path != out[j].path {
-			return out[i].path < out[j].path
-		}
-		return out[i].ID < out[j].ID
+	slices.SortFunc(out, func(a, b sighting) int {
+		return cmp.Or(cmp.Compare(a.path, b.path), cmp.Compare(a.ID, b.ID), cmp.Compare(b.Detail, a.Detail))
 	})
-	return out
+	return slices.CompactFunc(out, func(a, b sighting) bool { return a.path == b.path && a.ID == b.ID })
 }
 
 // correlate sets what depends on the finding's own target: its
@@ -126,17 +114,22 @@ func (ix unlockIndex) link(findings []Finding, own string) {
 	}
 }
 
-// addUnlocks appends the unlocks whose repository and path are not in list.
+// addUnlocks appends the unlocks whose repository and path are not in
+// list, and gives one that is in list without a detail the detail of its
+// duplicate. It is the one rule for a file named twice: by two identifiers
+// of a credential, in history and in the working tree, or by two targets.
 func addUnlocks(list []Unlock, more ...Unlock) []Unlock {
-	have := make(map[[2]string]bool, len(list))
-	for _, u := range list {
-		have[[2]string{u.Repo, u.Path}] = true
+	at := make(map[[2]string]int, len(list))
+	for i, u := range list {
+		at[[2]string{u.Repo, u.Path}] = i
 	}
 	for _, u := range more {
 		k := [2]string{u.Repo, u.Path}
-		if !have[k] {
-			have[k] = true
+		if i, ok := at[k]; !ok {
+			at[k] = len(list)
 			list = append(list, u)
+		} else if list[i].Detail == "" {
+			list[i].Detail = u.Detail
 		}
 	}
 	return list

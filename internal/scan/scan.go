@@ -199,10 +199,11 @@ type hit struct {
 	line   int
 }
 
-// Repo scans every blob, commit and tag object of the repository and
+// scanRepo scans every blob, commit and tag object of the repository and
 // attributes findings. remote annotates commits fetched by SHA and names
-// the repository's contributors.
-func Repo(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, opts Options) (Result, error) {
+// the repository's contributors. The findings have no unlocks yet: Run
+// links them once every target is scanned.
+func scanRepo(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, opts Options) (Result, error) {
 	start := time.Now()
 	res := Result{Target: name}
 

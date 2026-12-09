@@ -15,8 +15,7 @@ import (
 	"github.com/teemow/patty/internal/source"
 )
 
-// repoWith commits files to a new repository, one commit, and returns its
-// directory.
+// repoWith commits files to a new repository and returns its directory.
 func repoWith(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -30,8 +29,7 @@ func repoWith(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-// sopsFileFor is a sops-encrypted YAML file whose metadata lists the given
-// age recipients.
+// sopsFileFor returns a sops-encrypted YAML file for recipients.
 func sopsFileFor(recipients ...string) string {
 	s := "password: ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]\nsops:\n    age:\n"
 	for _, r := range recipients {
@@ -74,10 +72,8 @@ func findingOfKind(t *testing.T, r Result, kind detect.Kind) Finding {
 	return Finding{}
 }
 
-// An identity committed to one repository opens the sops files of another
-// repository scanned in the same run, including a file only an orphaned
-// commit still holds; a repository with no credential of its own still
-// counts.
+// The repository with the sops files holds no credential, and one file is
+// only in an orphaned commit.
 func TestRunMatchesIdentitiesWithSopsFilesOfOtherRepositories(t *testing.T) {
 	id, other := newIdentity(t), newIdentity(t)
 	mine := id.Recipient().String()
@@ -87,7 +83,7 @@ func TestRunMatchesIdentitiesWithSopsFilesOfOtherRepositories(t *testing.T) {
 		"secrets/db.sops.yaml": sopsFileFor(mine, other.Recipient().String()),
 		"secrets/x.sops.yaml":  sopsFileFor(other.Recipient().String()),
 	})
-	// A file encrypted to the key that a force push took away.
+	// Leave old.sops.yaml only in an orphaned commit.
 	write(t, filepath.Join(secrets, "old.sops.yaml"), sopsFileFor(mine))
 	git(t, secrets, "add", ".")
 	git(t, secrets, "commit", "-q", "-m", "add old")
@@ -114,8 +110,6 @@ func TestRunMatchesIdentitiesWithSopsFilesOfOtherRepositories(t *testing.T) {
 	}
 }
 
-// A key held by two repositories lists its own repository's files first,
-// then the other's, and the merged report names each file once.
 func TestRunListsOwnFilesFirstAndMergesEachFileOnce(t *testing.T) {
 	id := newIdentity(t)
 	mine := id.Recipient().String()
@@ -134,8 +128,6 @@ func TestRunListsOwnFilesFirstAndMergesEachFileOnce(t *testing.T) {
 	}
 }
 
-// A file tree that is no repository counts like one: a key in a directory
-// is matched with the sops files of a repository scanned with it.
 func TestRunMatchesADirectoryWithARepository(t *testing.T) {
 	id := newIdentity(t)
 	keysDir := t.TempDir()
@@ -149,8 +141,6 @@ func TestRunMatchesADirectoryWithARepository(t *testing.T) {
 	}
 }
 
-// The private key provider correlates the same way: an SSH key in one
-// repository is matched with the authorized_keys of another.
 func TestRunMatchesPrivateKeysWithAuthorizedKeysOfOtherRepositories(t *testing.T) {
 	key := genEd25519(t)
 	keys := repoWith(t, map[string]string{"deploy/id_ed25519": opensshPEM(t, key, "deploy@ci", "")})
@@ -166,8 +156,7 @@ func TestRunMatchesPrivateKeysWithAuthorizedKeysOfOtherRepositories(t *testing.T
 	}
 }
 
-// A key that only history holds is matched with a sops file that only the
-// working tree holds: both belong to one target.
+// The key is only in history, the sops file only in the working tree.
 func TestRunMatchesHistoryWithWorkingTree(t *testing.T) {
 	id := newIdentity(t)
 	dir := repoWith(t, map[string]string{"keys.txt": identityFile(id)})

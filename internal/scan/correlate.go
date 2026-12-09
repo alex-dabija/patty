@@ -8,17 +8,15 @@ import (
 	"github.com/teemow/patty/internal/detect"
 )
 
-// sighting is one identifier a correlating provider saw, at the path of
-// the target's file that names it.
+// sighting is an identifier a correlating provider saw in the file at path.
 type sighting struct {
 	path string
 	detect.Sighting
 }
 
-// located pairs every identifier in sightings with the path pathOf gives
-// the content it was seen in, each identifier and path once, the first
-// detail kept, in a stable order. Every version of a file counts once;
-// content without a path, a blob no commit reaches, is left out.
+// located gives each sighting the path of its content, once per identifier
+// and path. Content without a path, such as a blob no commit reaches, is
+// dropped.
 func located(sightings map[string][]detect.Sighting, pathOf func(key string) string) []sighting {
 	var out []sighting
 	at := map[[2]string]int{} // identifier and path -> index in out
@@ -48,17 +46,10 @@ func located(sightings map[string][]detect.Sighting, pathOf func(key string) str
 	return out
 }
 
-// correlate settles, for every finding of a correlating provider, what
-// depends on where in its own target the credential was found: the
-// identifiers it is named by, including those a credential that says
-// nothing about its public half adopts from the files next to it; the
-// committer whose GitHub account publishes its public half; and, for a
-// provider that tells its kinds apart by such context, its kind. Which
-// files name it, in this target and in every other one of the run, is
-// link's to say.
-//
-// Classification looks at the target's own sightings only: a key is
-// classified by the files around it, not by what another repository says.
+// correlate sets what depends on the finding's own target: its
+// identifiers, including those adopted from files in its directory, the
+// committer attribution and the kind. Classification uses only the
+// target's own sightings.
 func correlate(ctx context.Context, registry *detect.Registry, findings map[string]*Finding, sightings []sighting, logins []string) {
 	var (
 		named   = map[string]bool{}       // identifiers some file of the target names
@@ -109,8 +100,7 @@ func correlate(ctx context.Context, registry *detect.Registry, findings map[stri
 	}
 }
 
-// unlockIndex holds, per identifier, the files of the indexed targets that
-// name it.
+// unlockIndex maps an identifier to the files that name it.
 type unlockIndex map[string][]Unlock
 
 func newUnlockIndex(results ...Result) unlockIndex {
@@ -123,14 +113,9 @@ func newUnlockIndex(results ...Result) unlockIndex {
 	return ix
 }
 
-// link sets on every finding the files of the indexed targets that name
-// it: the sops files encrypted to an identity's recipient, the
-// authorized_keys that lists a key's public half, the certificate a TLS key
-// belongs to. A key committed to one repository is thereby matched with
-// the files of every repository scanned with it. The files of own, the
-// target the findings belong to, come first, then the others by name, each
-// file once. Linking again with a larger index replaces what an earlier
-// call set.
+// link sets the unlocks of each finding, the files of own first. It
+// replaces earlier unlocks, so Run can link again with every target's
+// sightings.
 func (ix unlockIndex) link(findings []Finding, own string) {
 	for i := range findings {
 		f := &findings[i]
@@ -143,8 +128,7 @@ func (ix unlockIndex) link(findings []Finding, own string) {
 	}
 }
 
-// addUnlocks appends the unlocks not in list yet, one per repository and
-// path, the first detail kept.
+// addUnlocks appends the unlocks whose repository and path are not in list.
 func addUnlocks(list []Unlock, more ...Unlock) []Unlock {
 	have := make(map[[2]string]bool, len(list))
 	for _, u := range list {
@@ -160,8 +144,7 @@ func addUnlocks(list []Unlock, more ...Unlock) []Unlock {
 	return list
 }
 
-// sortUnlocks orders the files of the own target first, then the other
-// targets by name, each by path.
+// sortUnlocks puts the files of own first, then the other targets by name.
 func sortUnlocks(us []Unlock, own string) {
 	sort.SliceStable(us, func(i, j int) bool {
 		a, b := us[i], us[j]

@@ -131,9 +131,7 @@ type Finding struct {
 	// Occurrences counts objects the token appears in, across all locations.
 	Occurrences int `json:"occurrences"`
 
-	// ids are the identifiers the credential is named by, its own and the
-	// ones it adopted from its directory; correlate sets them and link
-	// matches them with the sightings of every target.
+	// ids are the identifiers correlate found for the credential.
 	ids []string
 }
 
@@ -192,9 +190,7 @@ type Result struct {
 	Error   string `json:"error,omitempty"`
 	Skipped bool   `json:"skipped,omitempty"`
 
-	// sightings are the identifiers the correlating providers saw in the
-	// target, with the files that name them, kept so that Run can link
-	// them with the credentials of every target.
+	// sightings are kept so Run can link them with every target's findings.
 	sightings []sighting
 }
 
@@ -469,8 +465,7 @@ func noreplyLogins(commit []byte) []string {
 	return out
 }
 
-// attribute introduces commits and refs for every hit, given the orphaned
-// commits and the path of every object.
+// attribute sets the location of every hit.
 func attribute(ctx context.Context, name string, repo *gitrepo.Repo, roots []string, paths map[string]string, rewrites []Rewrite, findings map[string]*Finding, hits map[string]map[hit]bool, stats *Stats) error {
 	a := &attributor{
 		name: name, repo: repo, orphanRoots: roots, rewrites: rewrites, paths: paths,

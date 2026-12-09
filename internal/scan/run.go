@@ -45,9 +45,9 @@ const sizeSlack = 3
 // Run scans all targets and calls onResult as each completes, one call at
 // a time. Results are returned in target order. With Verify, a credential
 // several targets hold is verified once, and each of them reports the same
-// answer. Once every target is done, each credential is also matched with
-// the files of the other targets that it opens (correlateAcross), so the
-// results returned carry more unlocks than the ones onResult saw.
+// answer. Once every target is done, each credential is linked with the
+// files of every target that name it, so the results returned can carry
+// more unlocks than the ones onResult saw.
 func Run(ctx context.Context, targets []source.Target, opts RunOptions, onResult func(Result)) []Result {
 	if opts.Verify {
 		opts.verdicts = newVerdicts()
@@ -82,7 +82,10 @@ func Run(ctx context.Context, targets []source.Target, opts RunOptions, onResult
 		}()
 	}
 	wg.Wait()
-	correlateAcross(results, opts.Providers)
+	ix := newUnlockIndex(results...)
+	for _, r := range results {
+		ix.link(r.Findings, r.Target)
+	}
 	return results
 }
 

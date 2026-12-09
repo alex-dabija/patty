@@ -166,6 +166,22 @@ func TestRunMatchesPrivateKeysWithAuthorizedKeysOfOtherRepositories(t *testing.T
 	}
 }
 
+// A key that only history holds is matched with a sops file that only the
+// working tree holds: both belong to one target.
+func TestRunMatchesHistoryWithWorkingTree(t *testing.T) {
+	id := newIdentity(t)
+	dir := repoWith(t, map[string]string{"keys.txt": identityFile(id)})
+	git(t, dir, "rm", "-q", "keys.txt")
+	git(t, dir, "commit", "-q", "-m", "remove key")
+	write(t, filepath.Join(dir, "app.sops.yaml"), sopsFileFor(id.Recipient().String()))
+
+	results := runLocal(t, source.Target{Display: "acme/app", Local: dir, Dir: dir})
+	got := findingOfKind(t, results[0], sops.KindAge).Unlocks
+	if want := []Unlock{{Repo: "acme/app", Path: "app.sops.yaml"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("unlocks %+v, want %+v", got, want)
+	}
+}
+
 func TestLocatedNamesEachIdentifierAndPathOnce(t *testing.T) {
 	sightings := map[string][]detect.Sighting{
 		"blob1":  {{ID: "k1"}, {ID: "k2", Detail: "certificate"}},
@@ -174,11 +190,11 @@ func TestLocatedNamesEachIdentifierAndPathOnce(t *testing.T) {
 		"nopath": {{ID: "k3"}},
 	}
 	paths := map[string]string{"blob1": "a.yaml", "blob2": "a.yaml", "blob3": "b.yaml"}
-	got := located(sightings, paths)
+	got := located(sightings, func(key string) string { return paths[key] })
 	want := []sighting{
-		{id: "k1", path: "a.yaml", detail: "later version"},
-		{id: "k2", path: "a.yaml", detail: "certificate"},
-		{id: "k1", path: "b.yaml"},
+		{"a.yaml", detect.Sighting{ID: "k1", Detail: "later version"}},
+		{"a.yaml", detect.Sighting{ID: "k2", Detail: "certificate"}},
+		{"b.yaml", detect.Sighting{ID: "k1"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("located %+v, want %+v", got, want)

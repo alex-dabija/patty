@@ -61,11 +61,7 @@ func Dir(ctx context.Context, name, root string, opts Options) (Result, error) {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d files could not be read", unreadable))
 	}
 
-	filePaths := map[string]string{}
-	for p := range c.sightings {
-		filePaths[p] = p
-	}
-	res.sightings = located(c.sightings, filePaths)
+	res.sightings = located(c.sightings, func(p string) string { return p })
 	if len(c.findings) > 0 {
 		for value, locs := range c.hits {
 			f := c.findings[value]
@@ -74,10 +70,11 @@ func Dir(ctx context.Context, name, root string, opts Options) (Result, error) {
 			}
 			sortLocations(f.Locations)
 		}
-		correlate(ctx, name, c.registry, c.findings, c.sightings, filePaths, nil)
+		correlate(ctx, c.registry, c.findings, res.sightings, nil)
 		c.bind(func(h fileHit) string { return h.path })
 	}
 	res.Findings = c.results(ctx, opts)
+	newUnlockIndex(res).link(res.Findings, name)
 	res.Stats.Duration = time.Since(start)
 	return res, nil
 }

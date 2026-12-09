@@ -56,33 +56,20 @@ func sopsMaterial(content []byte) bool {
 // recipients appends every age recipient in content whose checksum holds.
 func recipients(ids []string, content []byte) []string {
 	for _, f := range ageFormats {
-		ids = f.recipients(ids, content)
+		needle := []byte(f.recipientPrefix)
+		for idx := 0; ; {
+			i := bytes.Index(content[idx:], needle)
+			if i < 0 {
+				break
+			}
+			start := idx + i
+			idx = start + len(needle)
+			if r, ok := bech32At(content, start, f.recipientPrefix, f.recipientBodyLen, isBech32Lower); ok && f.parseRecipient(r) == nil {
+				ids = appendUnique(ids, r)
+			}
+		}
 	}
 	return ids
-}
-
-// recipients appends every recipient of format f in content whose checksum
-// holds.
-func (f ageFormat) recipients(ids []string, content []byte) []string {
-	needle := []byte(f.recipientPrefix)
-	for idx := 0; ; {
-		i := bytes.Index(content[idx:], needle)
-		if i < 0 {
-			return ids
-		}
-		start := idx + i
-		idx = start + len(needle)
-		end := start + len(f.recipientPrefix) + f.recipientBodyLen
-		if end > len(content) || (start > 0 && detect.IsAlnum(content[start-1])) || detect.AlnumAt(content, end) {
-			continue
-		}
-		if !detect.All(content[start+len(f.recipientPrefix):end], isBech32Lower) {
-			continue
-		}
-		if f.parseRecipient(string(content[start:end])) == nil {
-			ids = appendUnique(ids, string(content[start:end]))
-		}
-	}
 }
 
 // fingerprints appends every run of exactly forty hexadecimal characters

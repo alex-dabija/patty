@@ -80,14 +80,10 @@ func (*Provider) Find(content []byte) []detect.Token {
 // by deriving the recipient. The attribution shows a post-quantum
 // recipient, 1,959 characters, by its first 40 and last 24.
 func (f ageFormat) identityAt(content []byte, start int) (detect.Token, bool) {
-	end := start + len(f.identityPrefix) + ageBodyLen
-	if end > len(content) || (start > 0 && detect.IsAlnum(content[start-1])) || detect.AlnumAt(content, end) {
+	value, ok := bech32At(content, start, f.identityPrefix, ageBodyLen, isBech32Upper)
+	if !ok {
 		return detect.Token{}, false
 	}
-	if !detect.All(content[start+len(f.identityPrefix):end], isBech32Upper) {
-		return detect.Token{}, false
-	}
-	value := string(content[start:end])
 	recipient, err := f.recipientOf(value)
 	if err != nil {
 		return detect.Token{}, false
@@ -110,6 +106,20 @@ func Recipient(identity string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// bech32At returns the prefix at start and the bodyLen characters after it
+// when those are all of one Bech32 alphabet and the whole stands on its
+// own, not inside a longer word.
+func bech32At(content []byte, start int, prefix string, bodyLen int, inAlphabet func(byte) bool) (string, bool) {
+	end := start + len(prefix) + bodyLen
+	if end > len(content) || (start > 0 && detect.IsAlnum(content[start-1])) || detect.AlnumAt(content, end) {
+		return "", false
+	}
+	if !detect.All(content[start+len(prefix):end], inAlphabet) {
+		return "", false
+	}
+	return string(content[start:end]), true
 }
 
 func isBech32Upper(c byte) bool { return strings.IndexByte(bech32Upper, c) >= 0 }

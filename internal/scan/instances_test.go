@@ -24,7 +24,7 @@ func TestDirBindsObservedInstances(t *testing.T) {
 	write(t, filepath.Join(root, "README.md"), "Dashboards live at https://grafana.far.example.com/dashboards and https://acme.grafana.net\n")
 	write(t, filepath.Join(root, "docs.md"), "See https://grafana.com/docs for the API.\n")
 
-	res, err := scanDir(context.Background(), "tree", root, Options{Providers: defaultProviders, Workers: 2})
+	res, err := Dir(context.Background(), "tree", root, Options{Providers: defaultProviders, Workers: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestDirBindsObservedInstances(t *testing.T) {
 	// says so without contacting anyone.
 	bare := t.TempDir()
 	write(t, filepath.Join(bare, ".env"), "GRAFANA_TOKEN="+tok+"\n")
-	res, err = scanDir(context.Background(), "bare", bare, Options{Providers: defaultProviders, Verify: true})
+	res, err = Dir(context.Background(), "bare", bare, Options{Providers: defaultProviders, Verify: true})
 	if err != nil {
 		t.Fatal(err)
 	}

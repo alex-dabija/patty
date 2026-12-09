@@ -12,6 +12,10 @@ import (
 const (
 	recipientPrefix  = "age1"
 	recipientBodyLen = 58
+	// hybridRecipientPrefix starts a post-quantum recipient; its body is
+	// the Bech32 encoding of a 1,216-byte public key and checksum.
+	hybridRecipientPrefix  = "age1pq1"
+	hybridRecipientBodyLen = 1952
 	// bech32Lower is the alphabet of a recipient, which age writes in lower case.
 	bech32Lower = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 	// fingerprintLen is the hex length of a version 4 PGP fingerprint, the
@@ -57,9 +61,23 @@ func sopsMaterial(content []byte) bool {
 		(bytes.Contains(content, []byte("sops:")) && (bytes.Contains(content, []byte("age:")) || bytes.Contains(content, []byte("pgp:"))))
 }
 
-// recipients appends every age1… public key in content whose checksum holds.
+// recipients appends every age1… public key in content whose checksum
+// holds, classic and post-quantum.
 func recipients(ids []string, content []byte) []string {
-	needle := []byte(recipientPrefix)
+	ids = scanRecipients(ids, content, recipientPrefix, recipientBodyLen, func(s string) error {
+		_, err := age.ParseX25519Recipient(s)
+		return err
+	})
+	return scanRecipients(ids, content, hybridRecipientPrefix, hybridRecipientBodyLen, func(s string) error {
+		_, err := age.ParseHybridRecipient(s)
+		return err
+	})
+}
+
+// scanRecipients appends every run of prefix and bodyLen lower-case Bech32
+// characters that stands on its own and that parse accepts.
+func scanRecipients(ids []string, content []byte, prefix string, bodyLen int, parse func(string) error) []string {
+	needle := []byte(prefix)
 	for idx := 0; ; {
 		i := bytes.Index(content[idx:], needle)
 		if i < 0 {
@@ -67,14 +85,14 @@ func recipients(ids []string, content []byte) []string {
 		}
 		start := idx + i
 		idx = start + len(needle)
-		end := start + len(recipientPrefix) + recipientBodyLen
+		end := start + len(prefix) + bodyLen
 		if end > len(content) || (start > 0 && detect.IsAlnum(content[start-1])) || detect.AlnumAt(content, end) {
 			continue
 		}
-		if !detect.All(content[start+len(recipientPrefix):end], isBech32Lower) {
+		if !detect.All(content[start+len(prefix):end], isBech32Lower) {
 			continue
 		}
-		if _, err := age.ParseX25519Recipient(string(content[start:end])); err == nil {
+		if parse(string(content[start:end])) == nil {
 			ids = appendUnique(ids, string(content[start:end]))
 		}
 	}

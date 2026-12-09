@@ -73,7 +73,7 @@ A live storage key shows *storage account name, N containers*. One the account n
 
 ### sops
 
-An age identity names its public key (*recipient age1…*), which is what a `.sops.yaml` lists. A PGP private key names its fingerprint and user id and says whether it is *passphrase-protected*. Neither has an issuer to ask, so `--verify` reports both as *unverifiable*: an identity is valid by construction, the checksum or the key packets said so when it was found, and the [*decrypts* line](#what-to-do-about-it) is what tells how much it matters.
+An age identity names its public key (*recipient age1…*), which is what a `.sops.yaml` lists. A post-quantum identity names its `age1pq1…` recipient by its start and end, *recipient age1pq1x4x…h2k9 (post-quantum)*, because the whole key is almost two thousand characters; the *decrypts* line matches the full one. A PGP private key names its fingerprint and user id and says whether it is *passphrase-protected*. Neither has an issuer to ask, so `--verify` reports both as *unverifiable*: an identity is valid by construction, the checksum or the key packets said so when it was found, and the [*decrypts* line](#what-to-do-about-it) is what tells how much it matters.
 
 ### Anthropic
 

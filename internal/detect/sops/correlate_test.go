@@ -69,6 +69,27 @@ func TestObserveChecksRecipientsAndBoundaries(t *testing.T) {
 	}
 }
 
+func TestObserveHybridRecipients(t *testing.T) {
+	r := hybridIdentity(t).Recipient().String()
+	if len(r) != len(hybridRecipientPrefix)+hybridRecipientBodyLen {
+		t.Fatalf("age changed its post-quantum recipient format: %d characters", len(r))
+	}
+	classic := identity(t).Recipient().String()
+	rules := "creation_rules:\n  - age: " + r + "," + classic + "\n"
+	if got := New().Observe([]byte(rules)); !reflect.DeepEqual(got, detect.Sightings([]string{classic, r})) {
+		t.Fatalf("Observe(.sops.yaml) = %.80v", got)
+	}
+	yaml := "password: ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]\nsops:\n    age:\n        - recipient: " + r + "\n          enc: irrelevant\n"
+	if got := New().Observe([]byte(yaml)); !reflect.DeepEqual(got, detect.Sightings([]string{r})) {
+		t.Fatalf("Observe(yaml) = %.80v", got)
+	}
+	bad := r[:len(r)-1] + map[bool]string{true: "p", false: "q"}[r[len(r)-1] == 'q']
+	lookalikes := "creation_rules:\n- age: " + bad + "\n- age: " + r[:len(r)-1] + "\n- age: " + r + "z\n- age: x" + r + "\n"
+	if got := New().Observe([]byte(lookalikes)); got != nil {
+		t.Fatalf("lookalikes must not count as recipients, got %.80v", got)
+	}
+}
+
 func TestIdentifiers(t *testing.T) {
 	id := identity(t)
 	p := New()
@@ -77,6 +98,10 @@ func TestIdentifiers(t *testing.T) {
 	}
 	if got := p.Identifiers(detect.Token{Kind: KindAge, Value: corrupt(id.String())}); got != nil {
 		t.Fatalf("corrupted identity has no identifier, got %v", got)
+	}
+	hybrid := hybridIdentity(t)
+	if got := p.Identifiers(detect.Token{Kind: KindAge, Value: hybrid.String()}); !reflect.DeepEqual(got, []string{hybrid.Recipient().String()}) {
+		t.Fatalf("post-quantum age identifiers = %.80v", got)
 	}
 	fp := strings.Repeat("ab", 20)
 	if got := p.Identifiers(detect.Token{Kind: KindPGP, Value: fp}); !reflect.DeepEqual(got, []string{strings.ToUpper(fp)}) {

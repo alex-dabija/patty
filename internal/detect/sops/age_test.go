@@ -94,6 +94,68 @@ func TestFindSeveralIdentities(t *testing.T) {
 	}
 }
 
+// hybridIdentity generates a post-quantum age identity at runtime.
+func hybridIdentity(t *testing.T) *age.HybridIdentity {
+	t.Helper()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestFindHybridAgeIdentity(t *testing.T) {
+	id := hybridIdentity(t)
+	secret, recipient := id.String(), id.Recipient().String()
+	if len(secret) != len(hybridPrefix)+ageBodyLen || !strings.HasPrefix(secret, hybridPrefix) {
+		t.Fatalf("age changed its post-quantum identity format: %d characters", len(secret))
+	}
+	content := []byte("# created: 2026-01-01T00:00:00Z\n# public key: " + recipient + "\n" + secret + "\n")
+	got := find(content)
+	if len(got) != 1 {
+		t.Fatalf("want 1 token, got %d", len(got))
+	}
+	tok := got[0]
+	if tok.Kind != KindAge || tok.Value != secret || !tok.ChecksumVerified || tok.Offset != strings.Index(string(content), secret) {
+		t.Fatalf("unexpected token %+v", tok)
+	}
+	if !strings.HasPrefix(tok.Attribution, "recipient "+recipient[:20]) || !strings.HasSuffix(tok.Attribution, recipient[len(recipient)-10:]+" (post-quantum)") || len(tok.Attribution) > 120 {
+		t.Fatalf("attribution must name the recipient briefly, got %q", tok.Attribution)
+	}
+	if r, ok := Recipient(secret); !ok || r != recipient {
+		t.Fatalf("Recipient = %.40q…, %v", r, ok)
+	}
+}
+
+func TestFindHybridAgeRejectsBadChecksumAndShape(t *testing.T) {
+	secret := hybridIdentity(t).String()
+	cases := map[string]string{
+		"bad checksum":   corrupt(secret),
+		"truncated":      secret[:len(secret)-1],
+		"trailing alnum": secret + "Q",
+		"lower case":     strings.ToLower(secret),
+		"prefix only":    hybridPrefix,
+		// A classic body behind the post-quantum prefix fails the checksum.
+		"classic body": hybridPrefix + identity(t).String()[len(agePrefix):],
+	}
+	for name, c := range cases {
+		if got := find([]byte(c)); len(got) != 0 {
+			t.Errorf("%s: want no token, got %+v", name, got)
+		}
+	}
+}
+
+func TestFindClassicAndHybridIdentities(t *testing.T) {
+	classic, hybrid := identity(t).String(), hybridIdentity(t).String()
+	got := find([]byte("SOPS_AGE_KEY=" + classic + "\nSOPS_AGE_KEY=" + hybrid + "\n"))
+	if len(got) != 2 || got[0].Value != classic || got[1].Value != hybrid {
+		t.Fatalf("want both identities, got %+v", got)
+	}
+	if strings.Contains(got[0].Attribution, "post-quantum") || !strings.Contains(got[1].Attribution, "post-quantum") {
+		t.Fatalf("attributions %q, %q", got[0].Attribution, got[1].Attribution)
+	}
+}
+
 func TestRecipient(t *testing.T) {
 	id := identity(t)
 	if r, ok := Recipient(id.String()); !ok || r != id.Recipient().String() {

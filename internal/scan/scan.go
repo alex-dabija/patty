@@ -16,6 +16,7 @@ import (
 
 	"github.com/teemow/patty/internal/detect"
 	"github.com/teemow/patty/internal/disk"
+	"github.com/teemow/patty/internal/github"
 	"github.com/teemow/patty/internal/gitrepo"
 )
 
@@ -90,6 +91,39 @@ type Location struct {
 	Orphaned bool `json:"orphaned"`
 	// Rewrite explains how the commit went unreachable on the server, when known.
 	Rewrite string `json:"rewrite,omitempty"`
+	// Post is set instead of a commit when the token was found in the
+	// repository's conversations on GitHub rather than in git.
+	Post *Post `json:"post,omitempty"`
+}
+
+// Post is the issue, pull request, review or comment a token was found in.
+type Post struct {
+	Kind github.PostKind `json:"kind"`
+	// Number is the issue or pull request the post belongs to; 0 for a
+	// commit comment.
+	Number int `json:"number,omitempty"`
+	// Commit is the commit a commit comment is on.
+	Commit string `json:"commit,omitempty"`
+	URL    string `json:"url"`
+	Author string `json:"author,omitempty"`
+	// Date is when the post was written.
+	Date string `json:"date"`
+	// Title is set when the token is in the title of the issue or pull
+	// request rather than its description, now or before the rename
+	// EditedOut names.
+	Title bool `json:"title,omitempty"`
+	// EditedOut is set when the token is no longer in what the post says
+	// now, only in the earlier versions its edit history keeps, or in an
+	// earlier title its timeline shows: it names the edit or rename that
+	// took the token out.
+	EditedOut *Edit `json:"edited_out,omitempty"`
+}
+
+// Edit is one change to a post's text, or a rename of an issue or pull
+// request.
+type Edit struct {
+	Date   string `json:"date,omitempty"`
+	Editor string `json:"editor,omitempty"`
 }
 
 // Finding is one distinct credential and everywhere it appears.
@@ -164,16 +198,31 @@ func (f Finding) Unverifiable() bool {
 
 // Stats summarises one repository scan.
 type Stats struct {
-	Objects     int           `json:"objects"`
-	Scanned     int           `json:"scanned"`
-	Skipped     int           `json:"skipped_large"`
-	Bytes       int64         `json:"bytes"`
-	Refs        int           `json:"refs"`
-	Orphaned    int           `json:"orphaned_commits"`
-	Rewrites    int           `json:"rewrites_fetched"`
-	Unavailable int           `json:"rewrites_unavailable"`
-	Disk        int64         `json:"disk_bytes,omitempty"`
-	Duration    time.Duration `json:"-"`
+	Objects     int   `json:"objects"`
+	Scanned     int   `json:"scanned"`
+	Skipped     int   `json:"skipped_large"`
+	Bytes       int64 `json:"bytes"`
+	Refs        int   `json:"refs"`
+	Orphaned    int   `json:"orphaned_commits"`
+	Rewrites    int   `json:"rewrites_fetched"`
+	Unavailable int   `json:"rewrites_unavailable"`
+	Disk        int64 `json:"disk_bytes,omitempty"`
+	// Posts counts the issues, pull requests, reviews and comments read,
+	// Versions the earlier versions of their texts the edit histories kept.
+	Posts    int           `json:"posts,omitempty"`
+	Versions int           `json:"post_versions,omitempty"`
+	Duration time.Duration `json:"-"`
+}
+
+// add counts the content another scan of the same target read.
+func (s *Stats) add(o Stats) {
+	s.Objects += o.Objects
+	s.Scanned += o.Scanned
+	s.Skipped += o.Skipped
+	s.Bytes += o.Bytes
+	s.Posts += o.Posts
+	s.Versions += o.Versions
+	s.Duration += o.Duration
 }
 
 // Result is the outcome for one target.
@@ -199,11 +248,11 @@ type hit struct {
 	line   int
 }
 
-// Repo scans every blob, commit and tag object of the repository and
+// scanRepo scans every blob, commit and tag object of the repository and
 // attributes findings. remote annotates commits fetched by SHA and names
 // the repository's contributors. The findings have no unlocks yet: Run
 // links them once every target is scanned.
-func Repo(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, opts Options) (Result, error) {
+func scanRepo(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, opts Options) (Result, error) {
 	start := time.Now()
 	res := Result{Target: name}
 
@@ -691,6 +740,7 @@ type Summary struct {
 	Canaries int
 	Bytes    int64
 	Objects  int
+	Posts    int
 	Duration time.Duration
 }
 
@@ -711,6 +761,7 @@ func Summarize(results []Result) Summary {
 		}
 		s.Bytes += r.Stats.Bytes
 		s.Objects += r.Stats.Scanned
+		s.Posts += r.Stats.Posts
 		for _, f := range r.Findings {
 			if seen[f.Fingerprint] {
 				continue
@@ -753,6 +804,12 @@ func Describe(r Result) string {
 	}
 	if st.Skipped > 0 {
 		s += fmt.Sprintf(" · %d large %s skipped", st.Skipped, plural(st.Skipped, one, many))
+	}
+	if st.Posts > 0 {
+		s += fmt.Sprintf(" · %d %s", st.Posts, plural(st.Posts, "post", "posts"))
+		if st.Versions > 0 {
+			s += fmt.Sprintf(" (%d earlier %s)", st.Versions, plural(st.Versions, "version", "versions"))
+		}
 	}
 	return s
 }

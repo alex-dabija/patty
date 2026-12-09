@@ -11,6 +11,7 @@ import (
 
 	"github.com/teemow/patty/internal/detect"
 	"github.com/teemow/patty/internal/disk"
+	"github.com/teemow/patty/internal/github"
 	"github.com/teemow/patty/internal/scan"
 )
 
@@ -119,19 +120,7 @@ func Text(w io.Writer, results []scan.Result, o Options) {
 		if o.ShowSecrets {
 			value = f.Token
 		}
-		state, color := "unverified", yellow
-		if f.Verification != nil {
-			state = string(f.Verification.Status)
-			switch f.Verification.Status {
-			case detect.StatusActive:
-				state, color = "ACTIVE", red+bold
-			case detect.StatusRevoked:
-				color = green
-			}
-		}
-		if f.Canary {
-			state, color = string(detect.StatusCanary), green
-		}
+		state, color := status(f)
 		p.f("\n%s %-10s %-24s %s  %s", o.paint(color, "●"), o.paint(color, state), f.Kind, o.paint(bold, value), o.paint(dim, "fp "+f.Fingerprint))
 		if f.Attribution != "" {
 			p.f("  %s", o.paint(dim, f.Attribution))
@@ -148,26 +137,83 @@ func Text(w io.Writer, results []scan.Result, o Options) {
 		}
 		p.ln()
 		for _, l := range f.Locations {
-			where := l.Path
-			if l.ObjectType == "commit" {
-				where = "commit message"
-			} else if where == "" {
-				where = "object " + short(l.Object)
-			} else {
-				where = fmt.Sprintf("%s:%d", where, l.Line)
-			}
-			p.f("    %s  %s", o.paint(bold, l.Repo), where)
-			if c := l.Commit; c != nil {
-				p.f("  %s %s %s %s", o.paint(dim, short(c.SHA)), o.paint(dim, day(c.Date)), c.Author, o.paint(dim, "· "+truncate(c.Subject, 60)))
-			}
-			p.ln()
-			p.f("    %s  %s\n", strings.Repeat(" ", len(l.Repo)), o.paint(dim, reachability(l, o, onDisk[l.Repo])))
+			location(p, l, o, onDisk[l.Repo])
 		}
 		for _, line := range Remediation(f, registry) {
 			p.f("    %s %-8s %s\n", o.paint(color, "↳"), o.paint(bold, line.Label), line.Text)
 		}
 	}
 	p.ln()
+}
+
+// status is the word a credential's first line starts with, and its color.
+func status(f scan.Finding) (state, color string) {
+	if f.Canary {
+		return string(detect.StatusCanary), green
+	}
+	if f.Verification == nil {
+		return "unverified", yellow
+	}
+	switch f.Verification.Status {
+	case detect.StatusActive:
+		return "ACTIVE", red + bold
+	case detect.StatusRevoked:
+		return string(f.Verification.Status), green
+	}
+	return string(f.Verification.Status), yellow
+}
+
+// location writes the two lines of one place a credential was found: where
+// it is, with the commit or post that put it there, and how reachable it
+// still is. onDisk is true for a target that is no repository.
+func location(p printer, l scan.Location, o Options, onDisk bool) {
+	p.f("    %s  %s", o.paint(bold, l.Repo), where(l))
+	switch {
+	case l.Post != nil:
+		p.f("  %s %s %s", o.paint(dim, day(l.Post.Date)), l.Post.Author, o.paint(dim, "· "+l.Post.URL))
+	case l.Commit != nil:
+		c := l.Commit
+		p.f("  %s %s %s %s", o.paint(dim, short(c.SHA)), o.paint(dim, day(c.Date)), c.Author, o.paint(dim, "· "+truncate(c.Subject, 60)))
+	}
+	p.ln()
+	p.f("    %s  %s\n", strings.Repeat(" ", len(l.Repo)), o.paint(dim, reachability(l, o, onDisk)))
+}
+
+// where names the place within a target: a path and line, a commit message,
+// an object without a path, or a post.
+func where(l scan.Location) string {
+	switch {
+	case l.Post != nil && l.Post.Title:
+		return "title of " + postName(*l.Post)
+	case l.Post != nil:
+		return postName(*l.Post)
+	case l.ObjectType == "commit":
+		return "commit message"
+	case l.Path == "":
+		return "object " + short(l.Object)
+	}
+	return fmt.Sprintf("%s:%d", l.Path, l.Line)
+}
+
+// postName says what a post is, the way GitHub's pages call it.
+func postName(p scan.Post) string {
+	switch p.Kind {
+	case github.PostIssue:
+		return fmt.Sprintf("issue #%d", p.Number)
+	case github.PostPullRequest:
+		return fmt.Sprintf("PR #%d", p.Number)
+	case github.PostIssueComment:
+		return fmt.Sprintf("comment on issue #%d", p.Number)
+	case github.PostPullRequestComment:
+		return fmt.Sprintf("comment on PR #%d", p.Number)
+	case github.PostReview:
+		return fmt.Sprintf("review of PR #%d", p.Number)
+	case github.PostReviewComment:
+		return fmt.Sprintf("review comment on PR #%d", p.Number)
+	case github.PostCommitComment:
+		return "comment on commit " + short(p.Commit)
+	}
+	return string(p.Kind)
 }
 
 func issuedTo(v detect.Verification) string {
@@ -293,50 +339,118 @@ func unlocksAdvice(unlocks []scan.Unlock, none string) string {
 // historyAdvice summarises, per repository, how a token can be removed from
 // history and who has to do it.
 func historyAdvice(locs []scan.Location) string {
-	type state struct{ branches, pulls, orphaned bool }
-	states := map[string]*state{}
+	states := map[string]*historyState{}
 	var repos []string
 	for _, l := range locs {
 		st, ok := states[l.Repo]
 		if !ok {
-			st = &state{}
+			st = &historyState{}
 			states[l.Repo] = st
 			repos = append(repos, l.Repo)
 		}
-		switch {
-		case l.Commit == nil:
-		case l.Orphaned:
-			st.orphaned = true
-		default:
-			g := groupRefs(l.Refs)
-			if len(g.branches) > 0 || len(g.tags) > 0 || len(g.other) > 0 {
-				st.branches = true
-			} else {
-				st.pulls = true
-			}
-		}
+		st.add(l)
 	}
 	var parts []string
+	var git, posts bool
 	for _, repo := range repos {
 		st := states[repo]
-		var how []string
-		if st.branches {
-			how = append(how, "in branch history (rewrite with git filter-repo, then force-push)")
-		}
-		if st.pulls {
-			how = append(how, "only in pull request refs (GitHub Support has to purge those)")
-		}
-		if st.orphaned {
-			how = append(how, "in orphaned commits GitHub still serves by SHA (GitHub Support can purge them)")
-		}
-		if len(how) > 0 {
+		if how := st.how(); len(how) > 0 {
 			parts = append(parts, repo+": "+strings.Join(how, " and "))
 		}
+		git = git || st.branches || st.pulls || st.orphaned
+		posts = posts || st.posts || st.edited || st.issueTitles || st.pullTitles
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return strings.Join(parts, " · ") + " · forks made in the meantime keep their own copy"
+	if git {
+		parts = append(parts, "forks made in the meantime keep their own copy")
+	}
+	if posts {
+		parts = append(parts, "notification emails already sent keep theirs")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// historyState is where in one repository's history a token is.
+type historyState struct {
+	branches, pulls, orphaned bool
+	posts, edited             bool
+	issueTitles, pullTitles   bool
+}
+
+func (st *historyState) add(l scan.Location) {
+	switch p := l.Post; {
+	case p != nil && p.Title && p.Kind == github.PostPullRequest:
+		st.pullTitles = true
+	case p != nil && p.Title:
+		st.issueTitles = true
+	case p != nil && p.EditedOut != nil:
+		st.edited = true
+	case p != nil:
+		st.posts = true
+	case l.Commit == nil:
+	case l.Orphaned:
+		st.orphaned = true
+	default:
+		g := groupRefs(l.Refs)
+		if len(g.branches) > 0 || len(g.tags) > 0 || len(g.other) > 0 {
+			st.branches = true
+		} else {
+			st.pulls = true
+		}
+	}
+}
+
+// how says what removing the token takes in each place it is. A title is
+// never cleaned by a rename: the timeline keeps the old one.
+func (st *historyState) how() []string {
+	var how []string
+	if st.branches {
+		how = append(how, "in branch history (rewrite with git filter-repo, then force-push)")
+	}
+	if st.pulls {
+		how = append(how, "only in pull request refs (GitHub Support has to purge those)")
+	}
+	if st.orphaned {
+		how = append(how, "in orphaned commits GitHub still serves by SHA (GitHub Support can purge them)")
+	}
+	if st.posts {
+		how = append(how, "in issues, pull requests or comments (edit it out, then delete every version that holds it from the post's edit history)")
+	}
+	if st.edited {
+		how = append(how, "in the edit history of issues, pull requests or comments (delete every version that holds it; the author or anyone with write access can)")
+	}
+	if st.issueTitles {
+		how = append(how, "in issue titles (a rename leaves the old title in the timeline; only deleting the issue removes it, which takes admin access and, in an organization, its owners allowing issues to be deleted)")
+	}
+	if st.pullTitles {
+		how = append(how, "in pull request titles (a rename leaves the old title in the timeline, and a pull request cannot be deleted; only GitHub Support can remove it)")
+	}
+	return how
+}
+
+// postReachability says whether a token is in what a post says now, or
+// only in what GitHub keeps of it: the edit history of its text, or the
+// timeline that shows every title it had.
+func postReachability(p scan.Post, o Options) string {
+	switch {
+	case p.EditedOut == nil && p.Title:
+		return "in the current title"
+	case p.EditedOut == nil:
+		return "in the post's current text"
+	}
+	s, still := "edited out", "still in the post's edit history"
+	if p.Title {
+		s, still = "renamed", "the old title still shows in the timeline"
+	}
+	if p.EditedOut.Date != "" {
+		s += " on " + day(p.EditedOut.Date)
+	}
+	if p.EditedOut.Editor != "" {
+		s += " by " + p.EditedOut.Editor
+	}
+	return o.paint(yellow, s+", "+still)
 }
 
 // fileTargets names the targets that were scanned as files on disk, with
@@ -355,6 +469,9 @@ func fileTargets(results []scan.Result) map[string]bool {
 // refs for a commit, or as a file on disk, which for a repository target
 // means the working tree. onDisk is true for a target that is no repository.
 func reachability(l scan.Location, o Options, onDisk bool) string {
+	if p := l.Post; p != nil {
+		return postReachability(*p, o)
+	}
 	if l.ObjectType == "file" {
 		if onDisk {
 			return "on disk"
@@ -454,7 +571,11 @@ func footer(s scan.Summary) string {
 	if s.Skipped > 0 {
 		parts = append(parts, fmt.Sprintf("%d skipped", s.Skipped))
 	}
-	parts = append(parts, fmt.Sprintf("%d %s", s.Objects, unit), disk.FormatSize(s.Bytes))
+	parts = append(parts, fmt.Sprintf("%d %s", s.Objects, unit))
+	if s.Posts > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s", s.Posts, Plural(s.Posts, "post", "posts")))
+	}
+	parts = append(parts, disk.FormatSize(s.Bytes))
 	return "in " + strings.Join(parts, ", ")
 }
 
@@ -475,6 +596,7 @@ type summary struct {
 	Active       int   `json:"active"`
 	Canaries     int   `json:"canaries,omitempty"`
 	Objects      int   `json:"objects"`
+	Posts        int   `json:"posts,omitempty"`
 	Bytes        int64 `json:"bytes"`
 }
 
@@ -483,7 +605,7 @@ type summary struct {
 func JSON(w io.Writer, results []scan.Result, o Options) error {
 	s := scan.Summarize(results)
 	out := Output{
-		Summary: summary{Repositories: s.Repos, Files: s.Files, Failed: s.Failed, Skipped: s.Skipped, Tokens: s.Tokens, Active: s.Active, Canaries: s.Canaries, Objects: s.Objects, Bytes: s.Bytes},
+		Summary: summary{Repositories: s.Repos, Files: s.Files, Failed: s.Failed, Skipped: s.Skipped, Tokens: s.Tokens, Active: s.Active, Canaries: s.Canaries, Objects: s.Objects, Posts: s.Posts, Bytes: s.Bytes},
 		Results: make([]scan.Result, len(results)),
 	}
 	for i, r := range results {

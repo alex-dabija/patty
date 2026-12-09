@@ -1,6 +1,7 @@
 // Package github talks to the GitHub API: repository discovery, size
-// estimates for the disk budget and the activity feed that names commits a
-// clone can no longer see.
+// estimates for the disk budget, the activity feed that names commits a
+// clone can no longer see, and the issues, pull requests and comments that
+// live next to a repository rather than in it.
 package github
 
 import (

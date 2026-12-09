@@ -53,8 +53,7 @@ func sopsMaterial(content []byte) bool {
 		(bytes.Contains(content, []byte("sops:")) && (bytes.Contains(content, []byte("age:")) || bytes.Contains(content, []byte("pgp:"))))
 }
 
-// recipients appends every age1… public key in content whose checksum
-// holds, of every age format.
+// recipients appends every age recipient in content whose checksum holds.
 func recipients(ids []string, content []byte) []string {
 	for _, f := range ageFormats {
 		ids = f.recipients(ids, content)
@@ -62,9 +61,8 @@ func recipients(ids []string, content []byte) []string {
 	return ids
 }
 
-// recipients appends every recipient of this format in content: a run of
-// the prefix and the body length in lower-case Bech32 that stands on its
-// own and whose checksum holds.
+// recipients appends every recipient of format f in content whose checksum
+// holds.
 func (f ageFormat) recipients(ids []string, content []byte) []string {
 	needle := []byte(f.recipientPrefix)
 	for idx := 0; ; {

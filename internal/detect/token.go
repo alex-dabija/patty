@@ -82,8 +82,8 @@ func Redact(value string) string {
 	return Elide(value, 8, 4)
 }
 
-// Elide replaces the middle of value with "…", keeping keepHead bytes of
-// its start and keepTail of its end, when that makes it shorter.
+// Elide replaces the middle of value with "…", keeping keepHead bytes at
+// the start and keepTail at the end.
 func Elide(value string, keepHead, keepTail int) string {
 	if len(value) <= keepHead+keepTail+1 {
 		return value

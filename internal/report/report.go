@@ -529,12 +529,10 @@ func day(date string) string {
 	return date
 }
 
-// longWord is the length past which a word of an attribution is shown by
-// its start and end: the recipient of a post-quantum age key is almost two
-// thousand characters long. The JSON report keeps every word whole.
+// longWord is the length above which the text report shortens a word of
+// an attribution, such as a post-quantum age recipient.
 const longWord = 64
 
-// elideLongWords shortens every word of s longer than longWord.
 func elideLongWords(s string) string {
 	words := strings.Split(s, " ")
 	for i, w := range words {

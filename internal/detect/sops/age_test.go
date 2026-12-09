@@ -26,7 +26,7 @@ func identity(t *testing.T) *age.X25519Identity {
 // the alphabet, which breaks the Bech32 checksum.
 func corrupt(s string) string { return corruptIn(s, bech32Upper) }
 
-// corruptIn replaces the last character of s with another one of alphabet.
+// corruptIn replaces the last character of s with another from alphabet.
 func corruptIn(s, alphabet string) string {
 	last := s[len(s)-1]
 	for _, c := range alphabet {
@@ -97,7 +97,6 @@ func TestFindSeveralIdentities(t *testing.T) {
 	}
 }
 
-// hybridIdentity generates a post-quantum age identity at runtime.
 func hybridIdentity(t *testing.T) *age.HybridIdentity {
 	t.Helper()
 	id, err := age.GenerateHybridIdentity()

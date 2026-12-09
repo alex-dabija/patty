@@ -9,38 +9,26 @@ import (
 )
 
 const (
-	// KindAge is an age identity, the private half of an age1… recipient:
-	// a classic X25519 one (AGE-SECRET-KEY-1…) or a post-quantum hybrid
-	// ML-KEM-768 + X25519 one (AGE-SECRET-KEY-PQ-1…, recipient age1pq1…),
-	// which age-keygen makes by default since age 1.3.
+	// KindAge is an age identity, classic X25519 (AGE-SECRET-KEY-1…) or
+	// post-quantum hybrid (AGE-SECRET-KEY-PQ-1…).
 	KindAge detect.Kind = "age-identity"
 	// KindPGP is an armored PGP private key block, named by the fingerprint
 	// of its primary key.
 	KindPGP detect.Kind = "pgp-private-key"
 )
 
-// ageFormat is one type of age key: how its identity and its recipient
-// are written, and how the age library reads them.
+// ageFormat describes how one type of age key is written and parsed.
 type ageFormat struct {
 	// identityPrefix is followed by ageBodyLen upper-case Bech32 characters.
-	identityPrefix string
-	// recipientPrefix is followed by recipientBodyLen lower-case ones.
+	identityPrefix   string
 	recipientPrefix  string
 	recipientBodyLen int
-	// note is said after the recipient in the attribution, if anything.
-	note string
-	// recipientOf derives the recipient of an identity; it fails when the
-	// checksum does.
-	recipientOf func(identity string) (string, error)
-	// parseRecipient fails when a recipient's checksum does.
+	// note, if set, follows the recipient in the attribution.
+	note           string
+	recipientOf    func(identity string) (string, error)
 	parseRecipient func(recipient string) error
 }
 
-// ageFormats are the age keys patty knows: the classic X25519 one, and the
-// post-quantum hybrid ML-KEM-768 + X25519 one age-keygen makes by default
-// since age 1.3, whose 32-byte seed makes its identity as long as a
-// classic one and whose recipient is the Bech32 encoding of a 1,216-byte
-// public key.
 var ageFormats = []ageFormat{classicAge, hybridAge}
 
 var (
@@ -88,11 +76,9 @@ func (*Provider) Find(content []byte) []detect.Token {
 	return findPGP(found, content)
 }
 
-// identityAt checks the exact shape of an identity at start and then the
-// Bech32 checksum by parsing it. A string that fails the checksum is not
-// an identity and is not reported, like a classic GitHub token with a
-// wrong CRC. The recipient, which is not secret and is what a .sops.yaml
-// lists, is the attribution, whole: the report shortens a long one.
+// identityAt checks the shape of an identity at start, then its checksum
+// by deriving the recipient. The attribution holds the whole recipient;
+// the text report shortens it.
 func (f ageFormat) identityAt(content []byte, start int) (detect.Token, bool) {
 	end := start + len(f.identityPrefix) + ageBodyLen
 	if end > len(content) || (start > 0 && detect.IsAlnum(content[start-1])) || detect.AlnumAt(content, end) {

@@ -119,8 +119,6 @@ func TestDirCorrelatesIdentitiesWithSopsRecipients(t *testing.T) {
 	}
 }
 
-// A post-quantum identity is found and matched with the sops files that
-// list its age1pq1… recipient, in a .sops.yaml as in an encrypted file.
 func TestDirCorrelatesPostQuantumIdentities(t *testing.T) {
 	id, err := age.GenerateHybridIdentity()
 	if err != nil {

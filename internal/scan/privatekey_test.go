@@ -95,7 +95,7 @@ func TestRepoCorrelatesPrivateKeys(t *testing.T) {
 	registry := detect.NewRegistry(provider)
 
 	for _, workers := range []int{1, 3} {
-		res, err := linked(scanRepo(ctx, "fixture", repo, Remote{Contributors: []string{"octocat", "hubot"}}, Options{Workers: workers, Providers: registry}))
+		res, err := linked(Repo(ctx, "fixture", repo, Remote{Contributors: []string{"octocat", "hubot"}}, Options{Workers: workers, Providers: registry}))
 		must(t, err)
 		byKind := map[detect.Kind][]Finding{}
 		for _, fd := range res.Findings {
@@ -166,7 +166,7 @@ func TestRepoIgnoresReclassifiedKinds(t *testing.T) {
 	must(t, err)
 	provider := privatekey.New()
 	provider.KeysURL, provider.MetaURL = "", ""
-	res, err := scanRepo(ctx, "fixture", repo, Remote{}, Options{Workers: 1, Providers: detect.NewRegistry(provider), Ignore: map[string]bool{string(privatekey.KindSSH): true}})
+	res, err := Repo(ctx, "fixture", repo, Remote{}, Options{Workers: 1, Providers: detect.NewRegistry(provider), Ignore: map[string]bool{string(privatekey.KindSSH): true}})
 	must(t, err)
 	for _, fd := range res.Findings {
 		if fd.Kind == privatekey.KindSSH {

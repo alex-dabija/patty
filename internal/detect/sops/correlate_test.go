@@ -67,6 +67,47 @@ func TestObserveChecksRecipientsAndBoundaries(t *testing.T) {
 	if got := New().Observe([]byte(content)); !reflect.DeepEqual(got, detect.Sightings([]string{r})) {
 		t.Fatalf("hex without pgp context, got %v", got)
 	}
+	// Nor when "pgp" only appears inside a word, as it does in about 2 in
+	// 1,000 recipients.
+	content = "creation_rules:\n- age: " + r + "\n- note: age1xpgpev8\n- key: " + strings.Repeat("D", 40) + "\n"
+	if got := New().Observe([]byte(content)); !reflect.DeepEqual(got, detect.Sightings([]string{r})) {
+		t.Fatalf("pgp inside a word, got %v", got)
+	}
+}
+
+func TestMentionsPGP(t *testing.T) {
+	cases := map[string]bool{
+		"sops:\n    pgp:\n":              true,
+		`{"sops": {"pgp": []}}`:          true,
+		"sops_pgp__list_0__map_fp=":      true, // dotenv
+		"[sops]\npgp__list_0__map_fp = ": true, // INI
+		"pgp":                            true,
+		"age1xpgpev8":                    false,
+		"mypgpkeys:":                     false,
+		"pgp2:":                          false,
+		"":                               false,
+	}
+	for content, want := range cases {
+		if got := mentionsPGP([]byte(content)); got != want {
+			t.Errorf("mentionsPGP(%q) = %v, want %v", content, got, want)
+		}
+	}
+}
+
+func TestObserveFindsFingerprintsInEveryFormat(t *testing.T) {
+	_, key := pgpKey(t, "F", "f@dmv.springfield", "")
+	fp := Fingerprint(key.PrimaryKey)
+	enc := "ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]"
+	cases := map[string]string{
+		"yaml":   "password: " + enc + "\nsops:\n    pgp:\n        - fp: " + fp + "\n",
+		"json":   `{"password": "` + enc + `", "sops": {"pgp": [{"fp": "` + fp + `"}]}}`,
+		"dotenv": "PASSWORD=" + enc + "\nsops_pgp__list_0__map_fp=" + fp + "\n",
+	}
+	for name, c := range cases {
+		if got := New().Observe([]byte(c)); !reflect.DeepEqual(got, detect.Sightings([]string{fp})) {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
 }
 
 func TestObserveHybridRecipients(t *testing.T) {

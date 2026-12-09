@@ -31,7 +31,7 @@ func (*Provider) Observe(content []byte) []detect.Sighting {
 	}
 	var ids []string
 	ids = recipients(ids, content)
-	if bytes.Contains(content, []byte("pgp")) {
+	if mentionsPGP(content) {
 		ids = fingerprints(ids, content)
 	}
 	return detect.Sightings(ids)
@@ -49,6 +49,23 @@ func (*Provider) Identifiers(tok detect.Token) []string {
 		return []string{strings.ToUpper(tok.Value)}
 	}
 	return nil
+}
+
+// mentionsPGP reports whether "pgp" stands as a word in content, as in
+// "pgp:" or "sops_pgp__list", and not inside an age recipient.
+func mentionsPGP(content []byte) bool {
+	needle := []byte("pgp")
+	for idx := 0; ; {
+		i := bytes.Index(content[idx:], needle)
+		if i < 0 {
+			return false
+		}
+		start := idx + i
+		if (start == 0 || !detect.IsAlnum(content[start-1])) && !detect.AlnumAt(content, start+len(needle)) {
+			return true
+		}
+		idx = start + 1
+	}
 }
 
 func sopsMaterial(content []byte) bool {

@@ -108,7 +108,7 @@ func runOne(ctx context.Context, t source.Target, opts RunOptions) Result {
 	}
 	if t.Dir != "" {
 		progress("scanning files")
-		res, err := Dir(ctx, t.Display, t.Dir, opts.Options)
+		res, err := scanDir(ctx, t.Display, t.Dir, opts.Options)
 		res.Err = err
 		return res
 	}
@@ -199,7 +199,7 @@ func withFiles(ctx context.Context, t source.Target, repo *gitrepo.Repo, opts Op
 		return res
 	}
 	progress("scanning working tree")
-	files, err := Dir(ctx, t.Display, t.Dir, opts)
+	files, err := scanDir(ctx, t.Display, t.Dir, opts)
 	if err != nil {
 		res.Err = err
 		return res
@@ -220,7 +220,7 @@ func withFiles(ctx context.Context, t source.Target, repo *gitrepo.Repo, opts Op
 }
 
 func finish(ctx context.Context, name string, repo *gitrepo.Repo, remote Remote, opts Options) Result {
-	res, err := Repo(ctx, name, repo, remote, opts)
+	res, err := scanRepo(ctx, name, repo, remote, opts)
 	if err != nil {
 		res.Err = err
 		return res

@@ -63,7 +63,7 @@ func TestVerifyMarksCanariesAndKeepsThemFromRevocation(t *testing.T) {
 	write(t, filepath.Join(dir, "listed.md"), "aws_access_key_id = "+listed+"\naws_secret_access_key = "+secret+"\n")
 	write(t, filepath.Join(dir, "named.md"), "aws_access_key_id = "+named+"\naws_secret_access_key = "+secret+"\n")
 
-	unverified, err := Dir(ctx, "docs", dir, Options{Providers: registry, Workers: 1})
+	unverified, err := scanDir(ctx, "docs", dir, Options{Providers: registry, Workers: 1})
 	if err != nil || len(unverified.Findings) != 2 {
 		t.Fatalf("%v: %+v", err, unverified.Findings)
 	}
@@ -73,7 +73,7 @@ func TestVerifyMarksCanariesAndKeepsThemFromRevocation(t *testing.T) {
 		}
 	}
 
-	res, err := Dir(ctx, "docs", dir, Options{Providers: registry, Workers: 1, Verify: true})
+	res, err := scanDir(ctx, "docs", dir, Options{Providers: registry, Workers: 1, Verify: true})
 	if err != nil || len(res.Findings) != 2 {
 		t.Fatalf("%v: %+v", err, res.Findings)
 	}

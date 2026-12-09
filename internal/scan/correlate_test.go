@@ -62,8 +62,8 @@ func runLocal(t *testing.T, targets ...source.Target) []Result {
 }
 
 // linked lists the files of r itself on r's findings, as Run does with
-// the files of every target, for tests that scan one target with Repo or
-// Dir.
+// the files of every target, for tests that scan one target with scanRepo
+// or scanDir.
 func linked(r Result, err error) (Result, error) {
 	newUnlockIndex(r).link(r.Findings, r.Target)
 	return r, err

@@ -60,6 +60,7 @@ type flags struct {
 	parallel        int
 	noRewrites      bool
 	activityPages   int
+	noConversations bool
 	includeForks    bool
 	includeArchived bool
 	exclude         []string
@@ -115,7 +116,12 @@ repository too, so untracked and ignored files are covered.
 GitHub repositories are mirrored into a size-capped cache (all branches,
 tags and pull request refs), extended with commits the repository activity
 feed reports as force-pushed away or deleted, and every object in the
-database is scanned -- reachable or not. When the GitHub API rate limit
+database is scanned -- reachable or not, commit and tag messages included.
+With a token, so are the texts next to the repository: every issue, pull
+request, review and comment, every earlier version of them their edit
+histories keep, and every earlier title of an issue or pull request, since
+editing a token out of a comment leaves it in the history, and renaming an
+issue its old title in the timeline, for everyone who can read it. When the GitHub API rate limit
 runs out, patty says until when it waits and carries on once the limit
 resets: a long run takes longer instead of leaving commits out. Without a
 token, whose limit is 60 requests an hour, it does not wait, and the report
@@ -178,6 +184,7 @@ a target failed or was skipped and nothing was found.`,
 	f.IntVar(&opts.parallel, "parallel", opts.parallel, "Repositories processed at once")
 	f.BoolVar(&opts.noRewrites, "no-rewrites", false, "Do not fetch force-pushed or deleted commits reported by the activity feed")
 	f.IntVar(&opts.activityPages, "activity-pages", opts.activityPages, "Activity feed pages (100 events each) to read per repository and event type")
+	f.BoolVar(&opts.noConversations, "no-conversations", false, "Do not scan the issues, pull requests, reviews and comments of GitHub repositories, nor their edit histories and earlier titles")
 	f.BoolVar(&opts.includeForks, "include-forks", false, "Include forks when expanding an owner")
 	f.BoolVar(&opts.includeArchived, "include-archived", opts.includeArchived, "Include archived repositories when expanding an owner")
 	f.StringSliceVar(&opts.exclude, "exclude", nil, "Repositories (owner/repo) to leave out when expanding an owner (comma-separated)")
@@ -266,6 +273,7 @@ func run(cmd *cobra.Command, args []string, opts flags, registry *detect.Registr
 		GitHub:        client,
 		Rewrites:      !opts.noRewrites,
 		ActivityPages: opts.activityPages,
+		Conversations: !opts.noConversations,
 		Parallel:      opts.parallel,
 	}
 	if opts.verbose {
@@ -326,7 +334,7 @@ func githubAccess(args []string, stderr io.Writer) (*github.Client, *gitrepo.Aut
 	token := github.Token()
 	var auth *gitrepo.Auth
 	if token == "" {
-		_, _ = fmt.Fprintln(stderr, "warning: no GitHub token (GITHUB_TOKEN, GH_TOKEN or gh auth); using anonymous access: public repositories only, 60 API requests per hour")
+		_, _ = fmt.Fprintln(stderr, "warning: no GitHub token (GITHUB_TOKEN, GH_TOKEN or gh auth); using anonymous access: public repositories only, 60 API requests per hour, no issues, pull requests or comments")
 	} else {
 		auth = &gitrepo.Auth{Token: token}
 	}

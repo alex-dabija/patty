@@ -30,6 +30,10 @@ type RunOptions struct {
 	Rewrites bool
 	// ActivityPages caps the activity feed pages read per type and repository.
 	ActivityPages int
+	// Conversations scans the issues, pull requests, reviews and comments of
+	// GitHub repositories too, and the earlier versions of their texts that
+	// the edit histories keep. It needs a token: see conversations.
+	Conversations bool
 	// Parallel is the number of repositories processed at once.
 	Parallel int
 	// Progress receives phase messages; may be nil.
@@ -106,7 +110,14 @@ func runOne(ctx context.Context, t source.Target, opts RunOptions) Result {
 		res.Err = err
 		return res
 	}
+	return mirrored(ctx, t, opts, progress)
+}
 
+// mirrored mirrors a GitHub repository into the cache, fetches the commits
+// its activity feed reports as rewritten, and scans every object and, when
+// the run asks for them, the repository's conversations, verifying what
+// both found once.
+func mirrored(ctx context.Context, t source.Target, opts RunOptions, progress func(string)) Result {
 	estimate := int64(float64(t.Repo.SizeKB)*1024*sizeSlack) + disk.MiB
 	path := opts.Cache.RepoPath("github.com", t.Repo.Owner, t.Repo.Name)
 	if err := opts.Cache.Admit(path, estimate); err != nil {
@@ -119,60 +130,49 @@ func runOne(ctx context.Context, t source.Target, opts RunOptions) Result {
 		defer removeMirror(path, opts.Cache.Dir)
 	}
 
-	var (
-		rewrites []Rewrite
-		notes    []string
-		fetched  int
-		lost     int
-	)
 	progress(fmt.Sprintf("mirroring (~%s)", disk.FormatSize(estimate)))
 	repo, err := gitrepo.Mirror(ctx, t.Repo.CloneURL(), path, opts.Auth)
 	if err != nil {
 		return Result{Target: t.Display, Err: err}
 	}
 	disk.Touch(path)
+	var notes []string
 	if free, err := disk.Free(path); err == nil && free < opts.Cache.MinFree {
 		notes = append(notes, fmt.Sprintf("mirror is %s, drive is down to %s free (below --min-free %s)", disk.FormatSize(repo.DiskUsage()), disk.FormatSize(free), disk.FormatSize(opts.Cache.MinFree)))
 	}
 
+	var remote Remote
+	var fetched, lost int
 	if opts.Rewrites && opts.GitHub != nil {
-		progress("reading activity feed")
-		rws, err := opts.GitHub.Rewrites(ctx, t.Repo.Owner, t.Repo.Name, max(opts.ActivityPages, 1))
+		var more []string
+		remote.Rewrites, fetched, lost, more, err = fetchRewrites(ctx, t, repo, opts, progress)
 		if err != nil {
-			notes = append(notes, "activity feed unavailable: "+err.Error())
+			return Result{Target: t.Display, Err: err}
 		}
-		byBefore := map[string]github.Rewrite{}
-		var shas []string
-		for _, rw := range rws {
-			if _, dup := byBefore[rw.Before]; !dup {
-				byBefore[rw.Before] = rw
-				shas = append(shas, rw.Before)
-			}
-		}
-		if len(shas) > 0 {
-			progress(fmt.Sprintf("fetching %d rewritten commits", len(shas)))
-			got, unavailable, err := repo.FetchSHAs(ctx, shas)
-			if err != nil {
-				return Result{Target: t.Display, Err: err}
-			}
-			fetched, lost = len(got), len(unavailable)
-			for sha, rw := range byBefore {
-				rewrites = append(rewrites, Rewrite{SHA: sha, Description: rw.Describe()})
-			}
-			if lost > 0 {
-				notes = append(notes, fmt.Sprintf("%d rewritten commits are no longer served by GitHub", lost))
-			}
-		}
+		notes = append(notes, more...)
 	}
-
-	remote := Remote{Rewrites: rewrites}
 	if opts.GitHub != nil && opts.GitHub.Authenticated() {
 		if remote.Contributors, err = opts.GitHub.Contributors(ctx, t.Repo.Owner, t.Repo.Name, maxLogins); err != nil {
 			notes = append(notes, "contributors unavailable: "+err.Error())
 		}
 	}
+
+	talk := opts.conversations()
+	scanOpts := opts.Options
+	scanOpts.Verify = opts.Verify && !talk
 	progress("scanning")
-	res := finish(ctx, t.Display, repo, remote, opts.Options)
+	res := finish(ctx, t.Display, repo, remote, scanOpts)
+	if talk && res.Err == nil {
+		progress("reading issues, pull requests and comments")
+		posts, err := Conversations(ctx, t.Display, func(fn func([]github.Post)) error {
+			return opts.GitHub.Conversations(ctx, t.Repo.Owner, t.Repo.Name, fn)
+		}, scanOpts)
+		if err != nil {
+			res.Err = err
+			return res
+		}
+		res = combine(ctx, res, posts, opts.Options)
+	}
 	res.Stats.Rewrites = fetched
 	res.Stats.Unavailable = lost
 	res.Stats.Disk = repo.DiskUsage()
@@ -180,32 +180,70 @@ func runOne(ctx context.Context, t source.Target, opts RunOptions) Result {
 	return res
 }
 
+// fetchRewrites reads the activity feed for force pushes and branch
+// deletions and fetches the commits they took away into the mirror. It
+// returns the rewrites and how many of their commits GitHub still served
+// and no longer did.
+func fetchRewrites(ctx context.Context, t source.Target, repo *gitrepo.Repo, opts RunOptions, progress func(string)) (rewrites []Rewrite, fetched, lost int, notes []string, err error) {
+	progress("reading activity feed")
+	rws, err := opts.GitHub.Rewrites(ctx, t.Repo.Owner, t.Repo.Name, max(opts.ActivityPages, 1))
+	if err != nil {
+		notes = append(notes, "activity feed unavailable: "+err.Error())
+	}
+	byBefore := map[string]github.Rewrite{}
+	var shas []string
+	for _, rw := range rws {
+		if _, dup := byBefore[rw.Before]; !dup {
+			byBefore[rw.Before] = rw
+			shas = append(shas, rw.Before)
+		}
+	}
+	if len(shas) == 0 {
+		return nil, 0, 0, notes, nil
+	}
+	progress(fmt.Sprintf("fetching %d rewritten commits", len(shas)))
+	got, unavailable, err := repo.FetchSHAs(ctx, shas)
+	if err != nil {
+		return nil, 0, 0, notes, err
+	}
+	for sha, rw := range byBefore {
+		rewrites = append(rewrites, Rewrite{SHA: sha, Description: rw.Describe()})
+	}
+	if len(unavailable) > 0 {
+		notes = append(notes, fmt.Sprintf("%d rewritten commits are no longer served by GitHub", len(unavailable)))
+	}
+	return rewrites, len(got), len(unavailable), notes, nil
+}
+
 // withFiles scans a repository's object database and the files below the
 // target's directory, and merges both into one result, so a credential
 // found in history and on disk is one finding with every location. The
 // findings are verified once, after the merge.
 func withFiles(ctx context.Context, t source.Target, repo *gitrepo.Repo, opts Options, progress func(string)) Result {
-	verifyAll := opts.Verify
-	opts.Verify = false
+	scanOpts := opts
+	scanOpts.Verify = false
 	progress("scanning")
-	res := finish(ctx, t.Display, repo, Remote{}, opts)
+	res := finish(ctx, t.Display, repo, Remote{}, scanOpts)
 	if res.Err != nil {
 		return res
 	}
 	progress("scanning working tree")
-	files, err := Dir(ctx, t.Display, t.Dir, opts)
+	files, err := Dir(ctx, t.Display, t.Dir, scanOpts)
 	if err != nil {
 		res.Err = err
 		return res
 	}
-	res.Findings = Merge([]Result{res, files})
-	res.Stats.Objects += files.Stats.Objects
-	res.Stats.Scanned += files.Stats.Scanned
-	res.Stats.Skipped += files.Stats.Skipped
-	res.Stats.Bytes += files.Stats.Bytes
-	res.Stats.Duration += files.Stats.Duration
-	res.Notes = append(res.Notes, files.Notes...)
-	if verifyAll {
+	return combine(ctx, res, files, opts)
+}
+
+// combine merges a second scan of the same target into res, so a credential
+// both found is one finding with every location, and verifies the merged
+// findings once when opts asks for it; the scans themselves must not have.
+func combine(ctx context.Context, res, more Result, opts Options) Result {
+	res.Findings = Merge([]Result{res, more})
+	res.Stats.add(more.Stats)
+	res.Notes = append(res.Notes, more.Notes...)
+	if opts.Verify {
 		verify(ctx, opts, res.Findings)
 		SortFindings(res.Findings)
 	}

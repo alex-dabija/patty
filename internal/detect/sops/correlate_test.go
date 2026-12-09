@@ -67,6 +67,29 @@ func TestObserveChecksRecipientsAndBoundaries(t *testing.T) {
 	if got := New().Observe([]byte(content)); !reflect.DeepEqual(got, detect.Sightings([]string{r})) {
 		t.Fatalf("hex without pgp context, got %v", got)
 	}
+	for !strings.Contains(r, "pgp") {
+		r = identity(t).Recipient().String()
+	}
+	content = "creation_rules:\n- age: " + r + "\n- key: " + strings.Repeat("D", 40) + "\n"
+	if got := New().Observe([]byte(content)); !reflect.DeepEqual(got, detect.Sightings([]string{r})) {
+		t.Fatalf("pgp inside a recipient, got %v", got)
+	}
+}
+
+func TestObserveFindsFingerprintsInEveryFormat(t *testing.T) {
+	_, key := pgpKey(t, "F", "f@dmv.springfield", "")
+	fp := Fingerprint(key.PrimaryKey)
+	enc := "ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]"
+	cases := map[string]string{
+		"yaml":   "password: " + enc + "\nsops:\n    pgp:\n        - fp: " + fp + "\n",
+		"json":   `{"password": "` + enc + `", "sops": {"pgp": [{"fp": "` + fp + `"}]}}`,
+		"dotenv": "PASSWORD=" + enc + "\nsops_pgp__list_0__map_fp=" + fp + "\n",
+	}
+	for name, c := range cases {
+		if got := New().Observe([]byte(c)); !reflect.DeepEqual(got, detect.Sightings([]string{fp})) {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
 }
 
 func TestIdentifiers(t *testing.T) {
